@@ -1,0 +1,48 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <deque>
+
+namespace pocketcas::ui {
+
+struct Calculation { std::string input, answer; };
+struct Editor {
+    static constexpr int limit = 128;
+    static constexpr size_t history_limit = 32;
+    std::deque<Calculation> history;
+    bool latest_large = false;
+    std::string input;
+    int cursor = 0;
+    std::string result;
+    bool error = false;
+    void press(const std::string& key);
+    void recall(size_t index, bool answer);
+};
+
+struct Mark {
+    enum Kind { letter, line, slot } kind;
+    int x, y, w, h, font_px;
+    char character;
+};
+
+struct Stop { int offset, x, y, height; bool tappable; };
+// A template field has its own axis. Offsets refer to the original Giac text.
+struct Field {
+    int begin, end, before, after, next;
+    int x, axis, width, above, below;
+};
+struct Layout {
+    std::vector<Mark> marks;
+    std::vector<Stop> stops;
+    std::vector<Field> fields;
+    int width = 0, above = 0, below = 0;
+    Stop caret(int offset) const;
+    const Field* field_at(int offset) const;
+    int move(int offset, const std::string& key) const;
+    int hit(int x, int y) const;
+};
+
+// Coordinates are relative to the left edge and the expression's math axis.
+Layout layout(const std::string& text, bool result = false, int font_px = 32);
+}

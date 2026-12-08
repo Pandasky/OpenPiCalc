@@ -1,0 +1,313 @@
+#include "touch.hpp"
+#include "editor.hpp"
+#include "keyboard.hpp"
+#include "worksheet.hpp"
+#include "display_pages.hpp"
+#include <M5GFX.h>
+#include <lgfx/v1/platforms/esp32p4/Panel_DSI.hpp>
+#include "esp_lcd_panel_ops.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <new>
+
+namespace {
+using namespace pocketcas::ui;
+M5GFX screen;
+lgfx::Panel_DSI* dpi=nullptr;
+pocketcas::DisplayPages page_ring;
+void* buffers[3]={};
+uint32_t refresh_epoch=0;
+bool IRAM_ATTR refresh_done(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_t*,void*) {
+    __atomic_fetch_add(&refresh_epoch,1,__ATOMIC_RELAXED);
+    return false;
+}
+uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
+struct Rect { int x,y,w,h; };
+struct PageState {
+    bool initialized=false;
+    Keyboard::Page keys=Keyboard::Page::numbers;
+    std::vector<Rect> ink_bounds;
+};
+PageState pages[3];
+Editor editor;
+Worksheet sheet;
+int pan=0, scroll=0;
+bool retained=false, dirty=true;
+unsigned frames=0;
+int64_t last_render_us=0;
+int press_x=0, press_y=0, previous_x=0, previous_y=0;
+enum class Drag { none, vertical, horizontal };
+Drag drag=Drag::none;
+Keyboard keys;
+bool held=false;
+unsigned taps=0;
+constexpr int cols=Keyboard::columns, rows=Keyboard::rows;
+constexpr uint32_t bg=0x101d27u, ink=0xedf3f1u, dim=0x9fb9beu, accent=0x73e5cfu;
+
+int keyboard_top() { return screen.height()/2; }
+int tabs_top() { return keyboard_top()-60; }
+void label(lgfx::LGFXBase& target,const char* text,int x,int y,float size,uint32_t color) {
+    target.setTextSize(size);
+    target.setTextColor(color);
+    target.drawString(text,x,y);
+}
+void draw_layout(const Layout& view,int x,int y,uint32_t color) {
+    for (const auto& mark:view.marks) {
+        int px=x+mark.x, py=y+mark.y;
+        if (mark.kind==Mark::line) screen.drawLine(px,py,px+mark.w,py+mark.h,color);
+        else if (mark.kind==Mark::slot) screen.drawRect(px,py,mark.w,mark.h,dim);
+        else {
+            char glyph[]={mark.character,0};
+            label(screen,glyph,px,py,mark.font_px/8.0f,color);
+        }
+    }
+}
+void paint_worksheet(PageState& page) {
+    const int w=screen.width(), h=tabs_top(), shift=retained ? scroll : 0;
+    screen.setClipRect(0,0,w,h);
+    if (!page.initialized) screen.fillRect(0,0,w,h,bg);
+    else for (const auto& r:page.ink_bounds) screen.fillRect(r.x,r.y,r.w,r.h,bg);
+    page.ink_bounds.clear();
+    for (const auto& line : sheet.lines) {
+        if (line.bottom+shift+2<0 || line.top+shift>=h) continue;
+        const int axis=line.axis+shift;
+        bool latest=editor.latest_large && line.index+1==editor.history.size();
+        uint32_t color=latest || line.kind==RowKind::draft ? ink : dim;
+        if (line.kind==RowKind::answer) {
+            color=latest ? accent : 0xa3cfc6u;
+            int y=line.bottom+shift+2;
+            page.ink_bounds.push_back({18,y,w-36,1});
+            screen.drawFastHLine(18,y,w-36,0x31454du);
+        }
+        if (line.kind==RowKind::message) color=0xffaa88u;
+        // Include the caret and rounding at the right edge of scaled glyphs.
+        page.ink_bounds.push_back({line.x-3,line.top+shift,line.math.width+8,line.bottom-line.top});
+        if (line.kind==RowKind::draft) {
+            if (const auto* field=line.math.field_at(editor.cursor))
+                screen.fillRoundRect(line.x+field->x-2,axis+field->axis-field->above-1,
+                                     field->width+4,field->above+field->below+2,3,0x25453fu);
+        }
+        if (line.kind!=RowKind::draft || !editor.input.empty())
+            draw_layout(line.math,line.x,axis,color);
+        if (line.kind==RowKind::draft) {
+            auto caret=line.math.caret(editor.cursor);
+            screen.drawFastVLine(line.x+caret.x-2,axis+caret.y-caret.height/2,caret.height,accent);
+        }
+    }
+    screen.clearClipRect();
+}
+void worksheet(int requested_scroll=0,int requested_pan=0) {
+    sheet=compose(editor,screen.width(),tabs_top(),requested_scroll,requested_pan);
+    retained=false;
+    pan=std::clamp(requested_pan,0,sheet.pan_limit);
+    scroll=sheet.scroll;
+    dirty=true;
+}
+void slide(int dx,int dy) {
+    if (drag==Drag::vertical && dy) {
+        if (!retained) {
+            sheet=vertical_sheet(editor,screen.width(),tabs_top(),pan);
+            retained=true;
+        }
+        int next=std::clamp(scroll+dy,0,sheet.scroll_limit);
+        dirty |= next!=scroll;
+        scroll=next;
+    } else if (drag==Drag::horizontal && dx) {
+        if (retained) worksheet(scroll,pan);
+        int next=std::clamp(pan-dx,0,sheet.pan_limit);
+        if (pan!=next) worksheet(scroll,next);
+    }
+}
+void keyboard() {
+    int top=keyboard_top(), w=screen.width(), h=screen.height()-top;
+    int tab_y=tabs_top();
+    screen.fillRect(0,tab_y,w,top-tab_y,bg);
+    for (int i=0;i<Keyboard::tab_count;++i) {
+        int left=i*w/Keyboard::tab_count, right=(i+1)*w/Keyboard::tab_count;
+        auto page=Keyboard::tabs[i];
+        bool active=keys.page()==page;
+        const char* name=Keyboard::tab_label(page);
+        screen.fillRoundRect(left+3,tab_y+3,right-left-6,top-tab_y-6,8,active ? accent : 0x344f60u);
+        label(screen,name,(left+right-int(std::strlen(name))*18)/2,tab_y+(top-tab_y-24)/2,3,active ? bg : ink);
+    }
+    screen.fillRect(0,top,w,h,bg);
+    for (int row=0;row<rows;++row) for (int col=0;col<cols;++col) {
+        const char* key=keys.label(row,col);
+        if (!*key) continue;
+        int x=col*w/cols+3, y=top+row*h/rows+3;
+        int kw=(col+1)*w/cols-x-3, kh=top+(row+1)*h/rows-y-3;
+        bool enter=std::strcmp(key,"Enter")==0;
+        screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
+        int cx=x+kw/2, cy=y+kh/2;
+        if (std::strcmp(key,"Power")==0) {
+            label(screen,"x",cx-15,cy-8,3,ink);
+            screen.drawRect(cx+3,cy-15,13,13,ink);
+            continue;
+        }
+        if (std::strcmp(key,"Left")==0 || std::strcmp(key,"Right")==0) {
+            int direction=key[0]=='R' ? 1 : -1;
+            screen.drawFastHLine(cx-14,cy,29,ink);
+            for (int dy : {-8,8}) screen.drawLine(cx+direction*14,cy,cx+direction*6,cy+dy,ink);
+            continue;
+        }
+        int size=std::strlen(key)>4 ? 2 : 3;
+        label(screen,key,x+(kw-int(std::strlen(key))*6*size)/2,y+(kh-8*size)/2,size,enter ? bg : ink);
+    }
+}
+bool present() {
+    if (!dirty) return false;
+    int index=page_ring.writable(epoch());
+    if (index<0) return false;
+    auto& page=pages[index];
+    int64_t start=esp_timer_get_time();
+    page.ink_bounds.reserve(sheet.lines.size()*2);
+    dpi->setDrawBuffer(buffers[index]);
+    paint_worksheet(page);
+    if (!page.initialized || page.keys!=keys.page()) keyboard();
+    // draw_bitmap on an IDF-owned page writes back its cache and selects it
+    // for the next display DMA frame. Rotation stays in M5GFX drawing code.
+    const auto& cfg=dpi->config();
+    auto error=esp_lcd_panel_draw_bitmap(dpi->dpiHandle(),0,0,cfg.panel_width,cfg.panel_height,buffers[index]);
+    if (error!=ESP_OK) {
+        page.initialized=false;
+        printf("ERROR DPI page submit %s\n",esp_err_to_name(error));
+        return false;
+    }
+    page_ring.submit(index,epoch());
+    page.initialized=true;
+    page.keys=keys.page();
+    last_render_us=esp_timer_get_time()-start;
+    ++frames;
+    dirty=false;
+    return true;
+}
+}
+bool touch_begin() {
+    m5gfx::detect_config_t cfg;
+    cfg.fixed_board=lgfx::board_M5Tab5;
+    screen.setDetectConfig(cfg);
+    if (!screen.init()) return false;
+    if (screen.width()<screen.height()) screen.setRotation((screen.getRotation()+1)%4);
+    screen.setBrightness(160);
+    screen.setFont(&lgfx::fonts::Font0);
+    screen.setTextDatum(lgfx::textdatum_t::top_left);
+    dpi=dynamic_cast<lgfx::Panel_DSI*>(screen.panel());
+    if (!dpi || esp_lcd_dpi_panel_get_frame_buffer(dpi->dpiHandle(),3,&buffers[0],&buffers[1],&buffers[2])!=ESP_OK) {
+        puts("ERROR DPI framebuffers unavailable");
+        return false;
+    }
+    esp_lcd_dpi_panel_event_callbacks_t callbacks{};
+    callbacks.on_refresh_done=refresh_done;
+    if (esp_lcd_dpi_panel_register_event_callbacks(dpi->dpiHandle(),&callbacks,nullptr)!=ESP_OK) return false;
+    screen.setAutoDisplay(false);
+    worksheet();
+    if (!present()) return false;
+    printf("PocketCas M2 display %dx%d\n",int(screen.width()),int(screen.height()));
+    return true;
+}
+void touch_status(bool ready) {
+    if (!ready) { puts("M2 display unavailable"); return; }
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=%d render_us=%lld\n",int(screen.width()),
+           int(screen.height()),screen.touch() ? "attached" : "missing",taps,
+           Keyboard::tab_label(keys.page()),
+           editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
+           editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,pan,
+           static_cast<long long>(last_render_us));
+}
+static void poll_input() {
+    int x=0,y=0;
+    bool down=screen.getTouch(&x,&y)>0;
+    bool pressed=down && !held, released=!down && held;
+    held=down;
+    if (pressed) {
+        ++taps;
+        previous_x=press_x=x;
+        previous_y=press_y=y;
+        drag=Drag::none;
+    }
+    if (press_y<tabs_top()) {
+        if (down && !pressed) {
+            int dx=x-press_x, dy=y-press_y;
+            if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8)
+                drag=std::abs(dx)>std::abs(dy) ? Drag::horizontal : Drag::vertical;
+            if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
+                slide(x-previous_x,y-previous_y);
+                previous_x=x;
+                previous_y=y;
+            }
+        } else if (released && drag==Drag::none && sheet.tap(editor,press_x,press_y-(retained?scroll:0))) {
+            worksheet();
+        }
+        return;
+    }
+    if (!pressed) return;
+    if (y>=tabs_top() && y<keyboard_top()) {
+        keys.tap_tab(x,screen.width());
+        dirty=true;
+    } else if (y>=keyboard_top() && y<screen.height() && x>=0 && x<screen.width()) {
+        int row=(y-keyboard_top())*rows/(screen.height()-keyboard_top());
+        auto previous=keys.page();
+        if (keys.activate(row,x*cols/screen.width(),editor)) {
+            worksheet();
+        }
+        if (previous!=keys.page()) dirty=true;
+    }
+}
+void touch_poll() {
+    try {
+        poll_input();
+        present();
+    } catch (const std::bad_alloc&) {
+        screen.clearClipRect();
+        puts("ERROR worksheet out of memory");
+    }
+}
+
+void touch_scroll_test(bool ready) {
+    if (!ready) { puts("ERROR display unavailable"); return; }
+    // Display-only fixture: exercise the normal rendering path and preserve the user's session.
+    Editor fixture;
+    Worksheet trial;
+    try {
+        for (int i=0;i<16;++i) {
+            fixture.history.push_back({"factor(x^2-1)","(x-1)*(x+1)"});
+            fixture.history.push_back({"1/3+1/6","1/2"});
+        }
+        trial=vertical_sheet(fixture,screen.width(),tabs_top());
+    } catch (const std::bad_alloc&) { puts("ERROR benchmark allocation"); return; }
+    std::swap(editor,fixture);
+    std::swap(sheet,trial);
+    const int saved_scroll=scroll, saved_pan=pan;
+    const bool saved_retained=retained;
+    retained=true;
+    pan=0;
+    int count=0;
+    int64_t sum=0, peak=0, started=0;
+    const int64_t deadline=esp_timer_get_time()+5000000;
+    try {
+        while (count<51 && esp_timer_get_time()<deadline) {
+            scroll=(count*17)%std::max(1,sheet.scroll_limit);
+            dirty=true;
+            if (present()) {
+                ++count;
+                if (count==3) started=esp_timer_get_time();
+                if (count>3) { sum+=last_render_us; peak=std::max(peak,last_render_us); }
+            }
+            if (count<51) vTaskDelay(1);
+        }
+    } catch (const std::bad_alloc&) { puts("ERROR benchmark rendering"); }
+    const int64_t elapsed=esp_timer_get_time()-started;
+    std::swap(editor,fixture);
+    std::swap(sheet,trial);
+    scroll=saved_scroll;
+    pan=saved_pan;
+    retained=saved_retained;
+    dirty=true;
+    if (count!=51) { printf("ERROR scroll benchmark completed %d/51\n",count); return; }
+    printf("SCROLL frames=48 elapsed_us=%lld mean_render_us=%lld max_render_us=%lld\n",
+           (long long)elapsed,(long long)(sum/48),(long long)peak);
+}

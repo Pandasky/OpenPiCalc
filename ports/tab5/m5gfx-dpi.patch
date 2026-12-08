@@ -1,0 +1,24 @@
+diff --git a/src/lgfx/v1/platforms/esp32p4/Panel_DSI.inl b/src/lgfx/v1/platforms/esp32p4/Panel_DSI.inl
+--- a/src/lgfx/v1/platforms/esp32p4/Panel_DSI.inl
++++ b/src/lgfx/v1/platforms/esp32p4/Panel_DSI.inl
+@@ -95,3 +95,3 @@
+   #endif
+-    dpi_config.num_fbs = 1; // drawing goes straight into this buffer; there is no page flip
++    dpi_config.num_fbs = 3; // PocketCas presents complete pages via the IDF DPI driver.
+     dpi_config.video_timing.h_size = _cfg.panel_width;
+diff --git a/src/lgfx/v1/platforms/esp32p4/Panel_DSI.hpp b/src/lgfx/v1/platforms/esp32p4/Panel_DSI.hpp
+--- a/src/lgfx/v1/platforms/esp32p4/Panel_DSI.hpp
++++ b/src/lgfx/v1/platforms/esp32p4/Panel_DSI.hpp
+@@ -61,3 +61,12 @@
+     void config_detail(const config_detail_t& config_detail) { _config_detail = config_detail; };
+ 
++    esp_lcd_panel_handle_t dpiHandle() const { return _disp_panel_handle; }
++    void setDrawBuffer(void* buffer)
++    {
++      auto ptr = static_cast<uint8_t*>(buffer);
++      const size_t stride = ((_cfg.panel_width * _write_bits >> 3) + 3) & ~3;
++      for (int y = 0; y < _cfg.panel_height; ++y)
++        _lines_buffer[y] = ptr + y * stride;
++    }
++
+     void setInvert(bool invert) override;
