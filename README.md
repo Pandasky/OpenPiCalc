@@ -1,0 +1,148 @@
+# PocketCas · Tab5 离线 CAS 计算器
+
+## M2 触屏数学编辑
+
+上半屏是可滚动的计算记录，下半屏是触屏键盘。当前行靠左，按 Enter 后答案在下一行靠右，下方出现新的输入光标。刚完成的一题按 32 像素排版，开始输入下一题时缩为 26 像素，历史指数最小 20 像素。分式保留上下排版。切换键盘页不会让刚提交的题提前缩小。
+
+每次开机最多保留最近 32 条成功的触屏求值记录。上下滑动浏览，左右滑动查看超宽历史算式。点历史原式可将副本调入空草稿修改，点历史答案可将其插入当前光标位置。组合式答案用括号保护运算顺序。刚出答案时按乘、除、加或幂可接着算，按负号可直接输入负数。`Clear` 清空草稿。草稿上限为 128 个字符，超出此限的答案可在历史中横向查看原始文本。
+
+键盘上沿的三个页签始终位于同一位置。左侧 `123  + -` 打开数字和符号，中间 `ABC` 打开字母，右侧 `Functions` 打开函数目录。高亮表示当前页。切换时保留表达式和光标。目录提供 factor、diff、sqrt、sin 和 cos。输入左括号会补上右括号。模板插入后光标停在空位，只有按 `Enter` 才调用 M1 的本机 Giac 会话。
+
+数字页的幂键画作 `x□`（小方框在右上角）。点它之后，浅绿色底标出当前指数格。在格内按 `→` 移动一个字符，在格末按 `→` 退出一层。分式模板中用第一排的 `Next` 从分子跳到分母，或点屏幕直接选格。在分母、指数或根号格中按 `Next` 可直接退出该层。按 `Enter` 提交整式。
+
+| 在 Tab5 上的操作 | 预期结果 |
+|---|---|
+| 点中间页签 ABC、字母 x，再点固定左页签 123 + -，输入 +2 | 键盘从字母切回数字和符号，表达式保留并变成 x+2 |
+| 点 `ABC` 逐字输入 `factor`，点 `(`，切回 `123`，依次点 x、幂、2、→、−、1，按 Enter | 显示相邻的两个因子 `(x-1)(x+1)` |
+| 点 Clear → Funcs → factor，填入同一组 `x^2-1` | 按 Enter 前，表达式与上一题相同，结果区为空。按 Enter 后相同 |
+| 点 Clear → Frac → 2，点横线下的空位输入 5 | 上下显示 2 和 5 |
+| 点分子 2 的右半边，按 Del、3。点分母 5 的右半边，按 Del、6。按 Enter | 依次看到 3/5、3/6，最后结果为上下排版的 1/2 |
+| 新题点 3、幂、2、+、1、Enter | 指数中显示 2+1，结果为 27 |
+| 新题点 3、幂、2、→、+、1、Enter | 指数底色在按 → 后消失，+1 出现在主行，结果为 10 |
+| 新题点 sqrt、Frac、9、Next、4、→、→、+、1、Enter | 第一次 → 回到根号内，第二次 → 回到根号外，结果为 5/2 |
+
+编辑器和排版在 `ui/`，串口与触屏在同一个任务中依次调用 `core/session.hpp`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
+
+首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)
+
+在 VS Code 的 PowerShell 终端，下面三条命令依次运行电脑编辑测试、生成 ESP32-P4 镜像和读取已刷 M2 的设备状态。状态中的 `page` 是当前键盘页，`taps` 是本次启动后收到的触屏按下次数，`input` 和 `result` 是当前屏幕对应的原始文本。
+
+```powershell
+& C:/Espressif/tools/python/python.exe tests/m2.py
+& C:/Espressif/tools/python/python.exe ports/tab5/build.py
+& C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/tab5_ui_status.py COM7
+```
+
+在最后一条命令末尾加 `--watch 60`，可在实际点屏时连续一分钟查看键盘页和表达式的变化。计算记录版还返回记录条数 `history` 和最近一题的字号状态 `latest`。例如在屏幕提交 `3/6` 后应看到 `history=1 latest=large`，再输入 `x` 后应看到 `input=[x]` 和 `history=1 latest=compact`。
+
+当前固件由 ESP-IDF 的 DPI 驱动在 PSRAM 分配三张 1280×720 RGB565 页面，像素共占 5,529,600 字节。上一版的 1280×300 中转画布已经移除。构建脚本用 Git 将 `ports/tab5/m5gfx-dpi.patch` 应用到固定版本的 M5GFX，使它能在指定的空闲页上绘图。硬件在显示 DMA 帧边界选择已提交的整页。旧页在两次后续刷新回调之后才能复用。
+
+纵向拖动首次需要时排版整段历史，后续移动只平移坐标。每个缓冲页保留上次绘制的范围和键盘页，拖动时只擦除该缓冲页先前的公式和分隔线。在设备状态中，`pages` 是显示缓冲数量，`refresh` 是显示 DMA 的帧完成次数，`frames` 是提交次数，`render_us` 是最近一帧绘制和提交耗时。
+
+复测时在屏幕提交至少四题，再上下拖动历史。也可以用下面的命令运行板端定量测试。测试临时显示 32 条例题，预热三帧，统计接下来 48 次滚动提交，结束时恢复原有草稿、历史和视口。这个数字衡量的是显示路径，手指延迟和肉眼可见的撕裂另做真机观察。
+
+```powershell
+& C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/tab5_ui_status.py COM7 --scroll-test
+```
+
+幂键与光标导航版通过电脑端 58 项检查。ESP32-P4 镜像为 10,591,520 字节，SHA-256 为 `a9b14f362fb132df2f902768820c1e9cf1b5382c42636c5e9306a18b378cc245`。在 COM7 的 0x10000 写入并校验通过，设备启动后识别显示屏与触摸驱动。板端串口通过 M1 六题，另测指数内外加一得到 27、10，根号内外加一分别得到 `2*sqrt(13)/4`、`5/2`。
+
+用户已在 Tab5 触屏上复核幂键操作。输入 3、幂、2 后直接接 +1 得到 27；先按 → 再接 +1 得到 10。退出指数格时，光标回到主行，指数格底色消失。
+
+上一版滚动固件在本机 Tab5 实测返回 `SCROLL frames=48 elapsed_us=1352038 mean_render_us=10113 max_render_us=12105`，即每秒提交 35.5 帧。独立取样显示 DMA 帧完成回调约 66 次/秒。电脑回归 41 项通过，COM7 串口六题通过，应用镜像 SHA-256 为 `7266b00f097e0996f76e115f785d95dd28ce49b9502e40530793f73646329493`，备份保存在 `backups/pocketcas-m2-flip/pocketcas.bin`。
+
+计算记录版电脑测试通过 37 项检查。ESP32-P4 镜像为 10,584,240 字节，14 MiB 应用分区余 4,095,824 字节。COM7 在 `0x10000` 写入后校验通过，重启识别 1280×720 屏幕与触摸驱动，串口回归通过 6/6。镜像 SHA-256 为 `f1dd0bc8eb914f46601203d2c673098c79a3d96fd3673c03ad1843726a017749`，升级前的固定页签版保存在 `backups/pocketcas-m2-tabs/pocketcas.bin`。
+
+2026-12-08 的电脑测试通过 20 项检查，覆盖三个页签返回数字和符号、切页后继续输入、手输和目录两条路径、分子和分母的坐标命中，以及调用 Giac 后的精确结果。固定页签版镜像为 10,578,528 字节，14 MiB 应用分区还余 4,101,536 字节。镜像 SHA-256 为 `9d7b9b77226ee82dcff5263edb9ffc5faf2242d886e27b4e652d793792f60961`。本机 M1 测量版备份在 `backups/pocketcas-m1-memory/pocketcas.bin`。
+
+更新后，驱动报告 ST7121、1280×720 和 `touch=attached`。屏幕开启时 `tests/serial_m1.py COM7` 通过 6/6，包含非法输入后的恢复。用户已在真机确认从字母页切回数字和符号页，并继续输入 `+2`。设备依次回报 `page=[ABC] input=[x]`、`page=[123  + -] input=[x]` 和 `input=[x+2]`。
+
+同一次启动中，手输和目录插入后继续编辑都在按 Enter 前得到 `factor(x^2-1)`，结果区为空。第 38、56 次触摸分别得到相同的 Giac 结果 `(x-1)*(x+1)`。分式从 `(2)/(5)` 开始，单独改分子后得到 `(3)/(5)`，单独改分母后得到 `(3)/(6)`。第 73 次触摸求值得到 `1/2`。[真机触摸验收串口记录节选](tests/results/tab5-m2-touch-20261208.txt)
+
+## M1 串口与数学内核
+
+在 Windows x64 的工作区根目录运行以下命令。Python 3.11 用于构建与验收，表达式由生成的 C++ 程序在本机交给 Giac 求值。
+
+```powershell
+& C:/Espressif/tools/python/python.exe ports/esp32p4/build_core.py both
+& C:/Espressif/tools/python/python.exe ports/tab5/build.py
+```
+
+第一条命令从固定源码构建 Windows 与 P4 两个版本。Windows 验收输出 `PASS 6/6 (Windows, source-built Giac + libbf)`。第二条调用 ESP-IDF 完成 Tab5 最终链接、生成镜像并检查应用分区。两条命令都可以断开 Tab5 执行。只需重建其中一个数学库时，将 `both` 改为 `host` 或 `p4`。
+
+要在电脑上连续出题，启动以下程序，逐行输入，按 Enter 求值。按 Ctrl+Z 再按 Enter 结束输入。
+
+```powershell
+.\build\core-host\pocketcas.exe
+```
+
+## 已验证的配置
+
+- 当前 Windows 源码构建使用 Zig 0.14.1，目标为 `x86_64-windows-gnu`。P4 使用 ESP-IDF v5.4.2 的 RISC-V GCC，两者共用 Giac 源文件清单、libbf、解析器和会话代码。早期的 `host/verify.py` 仍可用作外部对照，它使用 giacpy 0.7.5 附带的 Giac 2.0.0-7。[giacpy 发布页](https://pypi.org/project/giacpy/0.7.5/)
+- `core/session.hpp` 提供单会话、顺序求值接口。适配代码调用 Giac 的 `caseval`，在下次调用前复制返回文本。测试中非法表达式返回 `undef`，适配代码将它作为错误呈现。这个接口尚不能细分语法错误与数学上无定义。Giac 的原生乘号是 `*`。[Giac 函数声明](https://fossies.org/linux/giac/src/gen.h)
+- `tests/m1.tsv` 按执行顺序保存输入和实测输出。最后两行检验错误后能在同一会话继续求值。文本对比固定了本次桌面版本的输出顺序。
+
+## 板端工作的起点
+
+Windows 预编译库依赖 FLTK 和 OpenGL。P4 验证选择从独立 Giac 源码构建。KhiCAS 的 Casio 构建依赖设备专用 libc 和修改过的 USTL，Nspire 构建清单还引入屏幕、Ndless 和 MicroPython。独立源码已经提供随包的 libbf 后端，便于验证精确运算所需的基础代码。所选源码中 gen.cc 标明 GPL-3.0-or-later，libbf.c 含独立的宽松许可证声明。[Giac 项目说明](https://xcas.univ-grenoble-alpes.fr/backup/giac.html) · [KhiCAS 移植文档](https://xcas.univ-grenoble-alpes.fr/backup/casio/khicasioen.html)
+
+### P4 源码编译检查
+
+```powershell
+& C:/Espressif/tools/python/python.exe ports/esp32p4/probe.py
+```
+
+脚本使用 ESP-IDF v5.4.2 的 P4 架构参数和 Espressif GCC 14.2。源码来自 Debian 的 `giac_2.0.0.21+dfsg2.orig.tar.xz`，SHA-256 已与 Debian 的 .dsc 记录核对并固定在脚本中。首次需要下载源码，已有缓存即可离线运行。[Debian 发布目录](https://deb.debian.org/debian/pool/main/g/giac/)
+
+构建目录使用专用 config.h，按目标编译器设置整数与指针宽度，选择 configure.ac 中的 BF2GMP，不启用桌面线程或窗口库。在 libbf.c 的 32 位分支，用 int 临时变量接收 bf_get_int32 的输出再赋给 slimb_t，解决此平台 long* 与 int* 类型不兼容的问题，保留原返回状态。所有调整仅作用于构建副本。
+
+WinFlexBison 2.5.25 在电脑上从 input_lexer.ll 和 input_parser.yy 生成两个 C++ 文件及配套头文件。脚本固定工具包的 SHA-256；该包与 Giac 源码包均有缓存即可离线复跑。语法文件显式添加 %lex-param，将 scanner 传给词法分析器。Bison 报告 676 个移入/归约冲突，保留上游语法和 Bison 的默认决议。[WinFlexBison 发布页](https://github.com/lexxmark/winflexbison/releases/tag/v2.5.25)
+
+P4 构建副本将 Bison 状态栈的初始容量与上限都设为 200，避免在栈扩展时搬移 C++ 语义值。Espressif GCC 14.2 在 -Os 下给出的 giac_yyparse 静态栈帧从 40,448 降到 2,448 字节，记录见 build/p4-probe/input_parser.su。M1 题组的任务栈观测见下文，深层嵌套的边界仍待验证。
+
+该辅助检查的成功标志为 `PASS ESP32-P4 partial link (caseval, parser, lexer defined; no firmware)`。完整源码构建另外编入 global.cc、usual.cc 等依赖，单线程求值。bf_runtime.c 在 C++ 静态构造前提供 libbf 的分配器；全局配置关闭系统账户目录查询。语法错误诊断使用调用者持有的输入文本，避免读取词法分析器局部字符串。保留间接引用的数学函数注册单元和符号绘图对象；板端未引入 Xcas 界面、FLTK、OpenGL 或网络组件来求值。上游文件帮助、进程管理等可选命令未列入板端验收。
+
+### 真机验收
+
+2026-12-08 在 Tab5（ESP32-P4 v1.3，COM7）实测通过。全片备份 16,777,216 字节，经 esptool 在地址 0x0 校验摘要一致后刷写。引导程序、分区表、应用分别通过写后校验。复位后，在同一串口会话运行 `tests/m1.tsv`，得到 `PASS 6/6 (COM7, one device session)`，包括非法输入后继续求值。
+
+Tab5 工程位于 `ports/tab5`。为 16 MiB Flash 配置单一 14 MiB factory 分区。Tab5 专用的链接片段将 Giac 零初始化数据放入 PSRAM。串口使用 USB Serial/JTAG，单行最多 1024 字节。输入 `factor(x^2-1)` 实测返回 `(x-1)*(x+1)`。
+
+首次通过真机验收的应用镜像保存在 `backups/pocketcas-m1/pocketcas.bin`，大小为 10,399,936 字节，factory 位于 0x10000，剩余 4,280,128 字节。链接映射中的 .ext_ram.bss 为 3,244,856 字节，这是静态预留量。esptool 镜像校验通过，其头部标明 ESP32-P4、ESP-IDF v5.4.2、可接受芯片修订 v0.1 至 v1.99。镜像的 SHA-256 为 `140e0361ea002692e3264ed7203f54f7e58e915049b60063364f1b4496dd5f41`。
+
+本机原始备份和 SHA-256 清单位于 `backups/tab5-original-20261208-144701/`。要复跑验收，关闭占用 COM7 的串口监视器，执行下列命令。脚本只发送表达式并核对结果，无需重新刷写。
+
+```powershell
+& C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/serial_m1.py COM7
+```
+
+### M1 内存测量
+
+2026-12-08 仅在 COM7 的 0x10000 更新了测量版应用，写入校验通过。镜像为 10,401,664 字节，SHA-256 为 `594280a4fb6fbcda8674d470b67a84e787c37d899fc718df93a2088fbfb19158`。复位后的首次求值即开始采样，三轮共 18/18 通过。测量后另跑普通串口模式，6/6 通过。[18 条原始设备记录](tests/results/tab5-m1-memory-20261208.json)
+
+| 实测项 | 结果 |
+|---|---:|
+| 第一题开始时片内可用堆 | 506,667 B |
+| 首次精确分数求值期间的片内堆降幅 | 2,368 B |
+| 第二、三轮中最大的单题片内堆降幅 | 1,384 B（第三轮分解 x²−4） |
+| 全部测量窗口内的最低片内堆余量 | 499,175 B |
+| 各窗口的 PSRAM 可用堆（起点、低点、终点） | 均为 30,282,792 B |
+| 65,536 B 主任务栈的历史最低余量 | 60,044 B，对应已触及约 5,492 B |
+
+三轮最后一次求值后的片内可用堆依次为 503,387、501,459、499,991 B。第一题前到第十八题后共减少 6,676 B。Giac 的 `caseval` 会在会话中保留输入和输出历史，本次计数包含会话状态及系统分配，未逐项归因。上述读数覆盖本题组，不能据此确定复杂表达式的内存上限。
+
+测量版接受串口输入 `:mem 表达式`。普通输入沿用原有输出。要得到刚启动时首次使用 Giac 的数据，先在测量版启动后、输入任何题目之前运行下列命令。脚本在同一个设备会话中执行三轮六题，逐题核对数学结果，全部通过后写出 18 条记录。已使用过的会话可按同样方法测量热态。
+
+```powershell
+& C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/serial_m1.py COM7 --memory-report build/m1-memory.json
+```
+
+原始计数单位为字节。片内与外部可按字节访问的堆分别记录求值前、窗口内最低和求值后的空闲量。窗口包含输入字符串、Giac 求值和结果文本，结束取样时仍持有结果，随后才打印串口回复。监视器的小块分配已计入起点。IDF 对匹配的多个堆区域分别跟踪最低值再求和，各区域低点未必同时发生，因此“求值前减最低”是整个系统在该窗口内额外堆需求的保守估计。任务栈读数是主任务自创建以来的历史最低剩余量，包含串口和测量代码。
+
+后续交互参考由用户指定为 [PicoCalc Scalar](https://forum.clockworkpi.com/t/scalar-advanced-scientific-calculation-package-for-picocalc/24029/3)。
+
+## TODO · 内存不足时的处理
+
+- [ ] 在 Tab5 上评估适合放入 PSRAM 的大缓冲区，在创建时选择分配位置。用相同负载比较调整前后的片内堆最低余量，并复跑 M1 六题。
+- [ ] 支持长会话历史归档。将旧题的输入和精确结果写入本机存储，确认写入成功后释放可回收的内存，按需读回。真机验收覆盖旧题调回、写入失败后历史仍可用，以及被变量、函数或其他历史条目引用的值仍可求值。
+- [ ] 验证单题内存耗尽后的恢复。让一次求值触发分配失败，检查设备能提示“内存不足”，并在同一会话继续计算 `1/3 + 1/6` 得到 `1/2`。

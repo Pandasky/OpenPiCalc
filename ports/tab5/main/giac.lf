@@ -1,0 +1,10 @@
+[scheme:giac_psram]
+entries:
+    bss -> extern_ram
+    legacy_bss -> extern_ram
+    common -> extern_ram
+
+[mapping:giac_storage]
+archive: libgiac.a
+entries:
+    * (giac_psram)

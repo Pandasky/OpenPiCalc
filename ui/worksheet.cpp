@@ -1,0 +1,96 @@
+#include "worksheet.hpp"
+#include <algorithm>
+
+namespace pocketcas::ui {
+namespace {
+// Very long Giac output stays readable as plain text without recursively parsing it.
+Layout plain(const std::string& text, int size, int pan, int width) {
+    Layout line;
+    const int step = (6*size+4)/8;
+    line.above = line.below = size/2;
+    line.width = int(text.size())*step;
+    int offset = std::clamp(pan, 0, std::max(0,line.width-width));
+    int last = std::min(int(text.size()), (offset+width)/step+2);
+    for (int i=offset/step; i<last; ++i)
+        line.marks.push_back({Mark::letter,i*step,-line.above,0,0,size,text[i]});
+    return line;
+}
+}
+static Worksheet compose_rows(const Editor& editor, int width, int height, int scroll, int pan, bool retain) {
+    Worksheet sheet;
+    const int margin = 24;
+    const int available = std::max(1,width-2*margin);
+    sheet.scroll = std::max(0,scroll);
+    int y = height + sheet.scroll;
+    auto append = [&](RowKind kind,size_t index,Layout math) {
+        const int band = std::max(40, math.above + math.below + 10);
+        const int top = y-band;
+        int x = margin;
+        int axis = top + (band-math.above-math.below)/2 + math.above;
+        int overflow = std::max(0,math.width-available);
+        if (kind==RowKind::draft) {
+            const auto caret = math.caret(editor.cursor);
+            x -= std::max(0,caret.x-available+4);
+            if (axis+caret.y-caret.height/2 < 0 && !sheet.scroll) {
+                int adjustment = -(axis+caret.y-caret.height/2);
+                axis += adjustment;
+                y += adjustment;
+            }
+        } else if (overflow) {
+            x -= std::clamp(pan,0,overflow);
+        } else if (kind==RowKind::answer) {
+            x += available-math.width;
+        }
+        sheet.lines.push_back({kind,index,std::move(math),x,axis,y-band,y});
+        y -= band;
+    };
+    if (editor.error) append(RowKind::message,0,plain(editor.result,24,pan,available));
+    append(RowKind::draft,0,layout(editor.input));
+    for (size_t i=editor.history.size(); i>0 && (retain || y>0); --i) {
+        const auto& entry = editor.history[i-1];
+        int size = i==editor.history.size() && editor.latest_large ? 32 : 26;
+        y -= 6;
+        auto answer = entry.answer.size()>Editor::limit ? plain(entry.answer,size,pan,available)
+                                                      : layout(entry.answer,true,size);
+        append(RowKind::answer,i-1,std::move(answer));
+        append(RowKind::expression,i-1,layout(entry.input,false,size));
+    }
+    // Top-align a short worksheet and stop scrolling at the oldest entry.
+    const int excess = std::max(0,y);
+    if (retain) sheet.scroll_limit = std::max(0,-y);
+    sheet.scroll = std::max(0,sheet.scroll-excess);
+    for (auto& line : sheet.lines) {
+        line.top -= excess;
+        line.bottom -= excess;
+        line.axis -= excess;
+    }
+    auto& lines=sheet.lines;
+    if (!retain) {
+        lines.erase(std::remove_if(lines.begin(),lines.end(),[height](const SheetLine& line) {
+            return line.bottom<=0 || line.top>=height;
+        }),lines.end());
+    }
+    for (const auto& line : lines)
+        if (line.kind!=RowKind::draft)
+            sheet.pan_limit=std::max(sheet.pan_limit,line.math.width-available);
+    return sheet;
+}
+Worksheet compose(const Editor& editor,int width,int height,int scroll,int pan) {
+    return compose_rows(editor,width,height,scroll,pan,false);
+}
+Worksheet vertical_sheet(const Editor& editor,int width,int height,int pan) {
+    return compose_rows(editor,width,height,0,pan,true);
+}
+bool Worksheet::tap(Editor& editor,int x,int y) const {
+    for (const auto& line : lines) {
+        if (y<line.top || y>=line.bottom) continue;
+        if (line.kind==RowKind::message) return false;
+        if (line.kind==RowKind::draft)
+            editor.cursor=line.math.hit(x-line.x,y-line.axis);
+        else
+            editor.recall(line.index,line.kind==RowKind::answer);
+        return true;
+    }
+    return false;
+}
+}

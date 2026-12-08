@@ -1,0 +1,213 @@
+#include "../ui/editor.hpp"
+#include "../ui/keyboard.hpp"
+#include "../ui/worksheet.hpp"
+#include "../ports/tab5/main/display_pages.hpp"
+#include <cstdlib>
+#include <iostream>
+
+using namespace pocketcas::ui;
+void check(bool ok,const char* name) {
+    if (!ok) { std::cerr<<"FAIL "<<name<<'\n'; std::exit(1); }
+    std::cout<<"PASS "<<name<<'\n';
+}
+void type(Editor& editor,const std::string& text) {
+    for (char c:text) editor.press(std::string(1,c));
+}
+void tap_digit_end(Editor& ed,char ch) {
+    auto view=layout(ed.input);
+    for (const auto& m:view.marks) if (m.character==ch) {
+        ed.cursor=view.hit(m.x+6*m.font_px/8-2,m.y+m.font_px/2);
+        return;
+    }
+    std::exit(2);
+}
+const SheetLine& row(const Worksheet& sheet,RowKind kind,size_t index=0) {
+    for (const auto& line:sheet.lines)
+        if (line.kind==kind && line.index==index) return line;
+    std::cerr<<"Missing worksheet row\n";
+    std::exit(2);
+}
+void history_checks() {
+    Editor editor;
+    type(editor,"3/6"); editor.press("Enter");
+    const auto fresh=compose(editor,1280,300);
+    const auto& expr=row(fresh,RowKind::expression);
+    const auto& answer=row(fresh,RowKind::answer);
+    check(editor.input.empty() && editor.latest_large && editor.history.size()==1,"Enter commits one immutable pair and opens a draft");
+    check(expr.x==24 && expr.bottom<=answer.top && answer.x+answer.math.width==1256,"left input with right answer on next line");
+    check(answer.math.marks.back().font_px==32,"newest answer stays large");
+    editor.press("Enter"); editor.press("Right");
+    check(editor.latest_large && editor.history.size()==1,"empty Enter and navigation preserve display size");
+    type(editor,"factor(x^2-1)");
+    const auto small=compose(editor,1280,300);
+    check(editor.input=="factor(x^2-1)" && row(small,RowKind::answer).math.marks.back().font_px==26,
+          "first new input shrinks previous pair");
+    auto superscript=layout("x^2",false,26);
+    check(superscript.marks.back().font_px==20,"compact exponent stays legible");
+    editor.press("Clear");
+    const auto& restored=row(small,RowKind::expression);
+    small.tap(editor,restored.x+2,restored.axis);
+    check(editor.input=="3/6" && editor.history.front().answer=="1/2","tap original restores editable copy");
+    editor.press("Del"); editor.press("8"); editor.press("Enter");
+    check(editor.result=="3/8" && editor.history.front().input=="3/6","recalculation preserves original pair");
+    editor.press("*"); editor.press("8"); editor.press("Enter");
+    check(editor.result=="3","multiply continues from exact previous answer");
+    editor.press("-"); editor.press("3"); editor.press("Enter");
+    check(editor.result=="-3","leading minus begins a negative number");
+    editor.recall(0,true); type(editor,"^2"); editor.press("Enter");
+    check(editor.result=="1/4","copied fraction retains precedence when squared");
+    editor.press("Frac"); editor.press("Enter");
+    check(editor.error && editor.input=="()/()" && editor.history.size()==5,"incomplete submission retains draft and history");
+    editor.press("Clear");
+    for (int i=0;i<35;++i) { type(editor,std::to_string(i)); editor.press("Enter"); }
+    check(editor.history.size()==32 && editor.history.front().input=="3","bounded session history retains newest 32");
+    auto oldest=compose(editor,1280,300,100000);
+    check(row(oldest,RowKind::expression).top==0 && oldest.scroll<100000,"vertical scroll reaches oldest expression and clamps");
+    const auto& recall=row(oldest,RowKind::answer);
+    oldest.tap(editor,recall.x-12,recall.axis);
+    check(editor.input=="3","padded historical answer touch target");
+    Editor wide;
+    wide.history.push_back({"10^200",std::string("1")+std::string(200,'0')});
+    auto wide_start=compose(wide,1280,300);
+    auto wide_end=compose(wide,1280,300,0,wide_start.pan_limit);
+    const auto& end=row(wide_end,RowKind::answer);
+    check(wide_start.pan_limit>0 && end.x+end.math.width==1256 &&
+          end.math.marks.back().character=='0',"horizontal pan reveals end of a long answer");
+    wide.press("7"); wide.recall(0,true);
+    check(wide.error && wide.input=="7" && wide.cursor==1,"oversize recall preserves draft and cursor");
+}
+int main() {
+    pocketcas::DisplayPages ring;
+    uint32_t epoch=UINT32_MAX-1;
+    check(ring.writable(epoch)==1,"initial draw avoids active page zero");
+    ring.submit(1,epoch);
+    check(ring.writable(epoch)==-1 && ring.writable(epoch+1)==2,"pending page and just retired page remain protected");
+    ring.submit(2,epoch+1);
+    check(ring.writable(0)==0,"retired page becomes writable after two refreshes across wrap");
+    Editor scroll_editor;
+    for (int i=0;i<16;++i) scroll_editor.history.push_back({"sqrt(4/9)","2/3"});
+    const auto retained=vertical_sheet(scroll_editor,1280,300);
+    bool aligned=true;
+    for (int offset : {0,17,148,retained.scroll_limit}) {
+        auto visible=compose(scroll_editor,1280,300,offset);
+        for (const auto& line:visible.lines) {
+            const auto& base=row(retained,line.kind,line.index);
+            aligned &= base.top+offset==line.top && base.axis+offset==line.axis && base.x==line.x;
+        }
+    }
+    check(aligned,"vertical translation matches independent layout from newest to oldest");
+    history_checks();
+    Keyboard keys;
+    Editor from_keys;
+    for (int start : {100,640,1050}) {
+        keys.tap_tab(start,1280);
+        keys.tap_tab(1,1280);
+        check(keys.page()==Keyboard::Page::numbers && std::string(keys.label(2,3))=="-",
+              "fixed left tab returns to digits and operators");
+    }
+    keys.tap_tab(640,1280);
+    keys.activate(0,5,from_keys);
+    keys.tap_tab(120,1280);
+    keys.activate(2,4,from_keys);
+    keys.activate(2,1,from_keys);
+    check(from_keys.input=="f^(2)","letter then exponent template and digit across fixed tabs");
+    from_keys.press("Clear");
+    keys.activate(1,7,from_keys); // ABC
+    for (const auto& key : {std::pair{0,5},{0,0},{0,2},{2,5},{2,0},{2,3},{1,7},{0,7}})
+        keys.activate(key.first,key.second,from_keys); // factor( then 123
+    for (const auto& key : {std::pair{1,6},{2,4},{2,1},{2,7},{2,3},{2,0}})
+        keys.activate(key.first,key.second,from_keys); // x^2-1
+    std::string typed=from_keys.input;
+    keys.activate(3,4,from_keys); // Clear
+    keys.activate(0,7,from_keys); // Funcs
+    keys.activate(0,0,from_keys); // factor
+    for (const auto& key : {std::pair{1,6},{2,4},{2,1},{2,7},{2,3},{2,0}})
+        keys.activate(key.first,key.second,from_keys);
+    check(typed=="factor(x^(2)-1)" && from_keys.input==typed && from_keys.result.empty(),"keyboard pages produce same unevaluated input");
+    keys.activate(3,7,from_keys);
+    check(from_keys.result=="(x-1)*(x+1)","onscreen Enter invokes Giac");
+    Editor direct, menu;
+    type(direct,"factor(x^2-1)");
+    menu.press("factor");
+    check(menu.input=="factor()" && menu.cursor==7 && menu.result.empty(),"editable factor slot");
+    type(menu,"x^2-1");
+    check(direct.input==menu.input && menu.input=="factor(x^2-1)" && menu.result.empty(),"same expression before Enter");
+    menu.press("Enter");
+    check(!menu.error && menu.result=="(x-1)*(x+1)","Giac factor");
+    auto product=layout(menu.result,true);
+    std::string glyphs;
+    for (auto m:product.marks) if (m.kind==Mark::letter) glyphs+=m.character;
+    check(glyphs=="(x-1)(x+1)","factored display");
+    Editor frac;
+    frac.press("Frac"); frac.press("2");
+    auto slots=layout(frac.input);
+    for (auto m:slots.marks) if (m.kind==Mark::slot)
+        frac.cursor=slots.hit(m.x+m.w/2,m.y+m.h/2);
+    frac.press("5");
+    check(frac.input=="(2)/(5)","tap empty denominator");
+    tap_digit_end(frac,'2'); frac.press("Del"); frac.press("3");
+    check(frac.input=="(3)/(5)","tap and correct numerator only");
+    tap_digit_end(frac,'5'); frac.press("Del"); frac.press("6");
+    check(frac.input=="(3)/(6)","tap and correct denominator only");
+    frac.press("Enter");
+    check(!frac.error && frac.result=="1/2","Giac exact after both corrections");
+    auto exact=layout(frac.result,true);
+    check(exact.caret(0).y<0 && exact.caret(2).y>0,"stacked exact result");
+    Editor nest;
+    nest.press("sqrt"); nest.press("factor"); type(nest,"(2+1)^2"); nest.press(")"); nest.press(")");
+    check(nest.input=="sqrt(factor((2+1)^2))","nested templates and parentheses");
+    nest.press("Enter");
+    check(nest.result=="3","Giac nested root and power");
+    nest.press("Clear"); nest.press("3"); nest.press("Power"); nest.press("Enter");
+    check(nest.error,"empty exponent handled");
+    nest.press("2"); nest.press("Right"); type(nest,"-1"); nest.press("Enter");
+    check(nest.result=="8","continue after incomplete expression");
+    nest.recall(nest.history.size()-1,false);
+    nest.press("Left"); nest.press("Right"); nest.press("Del"); nest.press("2"); nest.press("Enter");
+    check(nest.result=="7","cursor and deletion");
+    Editor power;
+    power.press("3"); power.press("Power"); type(power,"2+1");
+    auto view=layout(power.input);
+    check(view.field_at(power.cursor) && view.caret(power.cursor).y<0,"exponent stays active through addition");
+    power.press("Left"); power.press("Right");
+    check(power.cursor==6 && power.input=="3^(2+1)","right advances one character inside exponent");
+    power.press("Enter");
+    check(power.result=="27","compound exponent evaluates exactly");
+    power.press("Power"); power.press("2");
+    check(power.input=="27^(2)","power key continues from previous exact result");
+    power.press("Clear"); power.press("3"); power.press("Power"); power.press("2"); power.press("Right");
+    view=layout(power.input);
+    check(!view.field_at(power.cursor) && view.caret(power.cursor).y==0,"exit exponent restores baseline and removes highlight");
+    type(power,"+1"); power.press("Enter");
+    check(power.result=="10","baseline addition evaluates outside power");
+    for (bool outside : {false,true}) {
+        Editor root;
+        root.press("sqrt"); root.press("Frac"); root.press("9");
+        keys.activate(0,6,root); root.press("4");
+        check(root.input=="sqrt((9)/(4))" && root.history.empty(),"Next fills denominator without evaluating");
+        root.press("Right");
+        view=layout(root.input);
+        const auto* field=view.field_at(root.cursor);
+        check(field && field->begin==5 && view.caret(root.cursor).y==0,"exit fraction returns to radical field");
+        if (outside) root.press("Right");
+        type(root,"+1");
+        check(root.input==(outside ? "sqrt((9)/(4))+1" : "sqrt((9)/(4)+1)"),"nested addition lands in selected scope");
+        root.press("Enter");
+        check(outside ? root.result=="5/2" : (root.result=="2*sqrt(13)/4" || root.result=="sqrt(13)/2"),
+              "Giac distinguishes adding outside and inside radical");
+    }
+    Editor nested_power;
+    nested_power.press("Frac"); nested_power.press("Next"); nested_power.press("3");
+    nested_power.press("Power"); nested_power.press("2"); nested_power.press("Right");
+    view=layout(nested_power.input);
+    const auto* denominator=view.field_at(nested_power.cursor);
+    check(denominator && view.caret(nested_power.cursor).y==denominator->axis && denominator->axis>0,
+          "leaving a nested exponent puts caret on denominator axis");
+    tap_digit_end(nested_power,'2');
+    nested_power.press("+"); nested_power.press("1");
+    check(nested_power.input=="()/(3^(2+1))","tap superscript to edit exponent independently");
+    nested_power.press("Next"); nested_power.press("Next"); nested_power.press("Left");
+    view=layout(nested_power.input);
+    check(view.field_at(nested_power.cursor) && view.field_at(nested_power.cursor)->axis>0,
+          "left from fraction end re-enters denominator");
+}
