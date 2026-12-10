@@ -47,8 +47,8 @@ void history_checks() {
     editor.press("Clear");
     const auto& restored=row(small,RowKind::expression);
     small.tap(editor,restored.x+2,restored.axis);
-    check(editor.input=="3/6" && editor.history.front().answer=="1/2","tap original restores editable copy");
-    editor.press("Del"); editor.press("8"); editor.press("Enter");
+    check(editor.input=="(3)/(6)" && editor.history.front().answer=="1/2","tap original restores editable copy");
+    tap_digit_end(editor,'6'); editor.press("Del"); editor.press("8"); editor.press("Enter");
     check(editor.result=="3/8" && editor.history.front().input=="3/6","recalculation preserves original pair");
     editor.press("*"); editor.press("8"); editor.press("Enter");
     check(editor.result=="3","multiply continues from exact previous answer");
@@ -135,7 +135,13 @@ void division_checks() {
     check(ed.result=="3/4" && input.caret(0).y<0 && input.caret(2).y>0 &&
           answer.caret(0).y<0 && answer.caret(2).y>0,"Enter stacks original 9/12 and exact result 3/4");
     ed.recall(0,false);
-    check(letters(ed.draft_layout())=="9/12","recalled linear division is editable inline again");
+    check(ed.input=="(9)/(12)" && ed.draft_layout().caret(ed.cursor).y==0,"recalled fraction has editable fields and baseline caret");
+    type(ed,"+1"); ed.press("Enter");
+    check(ed.result=="7/4","continue outside recalled original fraction");
+    ed.recall(0,true);
+    check(ed.fraction_bars.size()==1 && ed.draft_layout().caret(ed.cursor).y==0,"exact history answer recalls as editable fraction");
+    tap_digit_end(ed,'4'); ed.press("Del"); ed.press("5"); ed.press("Enter");
+    check(ed.result=="3/5","edit denominator of recalled exact answer");
     ed.press("Clear"); type(ed,"(9)/(5)");
     check(letters(ed.draft_layout())=="(9)/(5)","manually grouped operands preserve the typed slash");
     ed.press("Del");
@@ -143,12 +149,22 @@ void division_checks() {
     ed.press("Clear"); ed.press("Frac"); ed.press("9"); ed.press("Next"); ed.press("5");
     check(letters(ed.draft_layout())=="95" && ed.draft_layout().caret(ed.cursor).y>0,
           "Frac is stacked immediately");
-    ed.press("Enter"); type(ed,"1/2+"); ed.recall(1,false);
+    ed.press("Enter"); type(ed,"1/2+"); ed.recall(ed.history.size()-1,false);
     check(letters(ed.draft_layout())=="1/2+(95)","inline and recalled stacked fractions coexist");
     ed.cursor=0; ed.press("2"); ed.press("Del");
     check(letters(ed.draft_layout())=="1/2+(95)","edits before a template preserve its fraction bar");
     ed.press("Clear"); type(ed,"9/5+1"); ed.press("Enter");
     check(ed.result=="14/5","linear slash retains division precedence");
+    for (const char* source:{"1/2+3/4","8/4/2","sqrt(9/16)","1/(2/3)","1e-3/4","1+2=6/2"}) {
+        Editor saved;
+        type(saved,source); saved.press("Enter");
+        check(!saved.error,"original expression evaluates before recall");
+        auto expected=saved.result;
+        saved.recall(0,false);
+        check(!saved.fraction_bars.empty(),"compound history restores editable fraction fields");
+        saved.press("Enter");
+        check(!saved.error && saved.result==expected,"restoring fractions preserves the exact value");
+    }
 }
 
 int main() {
