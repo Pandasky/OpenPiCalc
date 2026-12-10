@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace pocketcas {
+namespace openpicalc {
 // IDF 5.4.2 selects the requested page in the DMA completion ISR, before
 // calling on_refresh_done. Allow two subsequent callbacks before reusing a
 // retired page, including when submission races a callback on another core.

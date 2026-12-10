@@ -39,7 +39,7 @@ def main():
                  "16bd108e5031f3f75cb0faf8ebda5bb9ee2392180e2c980f72080dd3c7242f70",
                  "giacpy", "giacpy/giacxcas.dll")
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(DEPS / "zig-cache"))
-    exe = BUILD / "pocketcas.exe"
+    exe = BUILD / "open-picalc.exe"
     subprocess.run([zig, "dlltool", "-m", "i386:x86-64", "-d", "host/giacxcas.def",
                     "-l", "build/giacxcas.lib"], check=True, cwd=ROOT, env=env)
     subprocess.run([zig, "c++", "-std=c++17", "-O1", "-target", "x86_64-windows-gnu",

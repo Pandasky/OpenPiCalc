@@ -1,4 +1,4 @@
-# PocketCas · Tab5 离线 CAS 计算器
+# OpenPiCalc · Tab5 离线 CAS 计算器
 
 ## M2 触屏数学编辑
 
@@ -77,7 +77,7 @@ TI‑Nspire CX II CAS 可用 Ctrl + ÷ 建立分式，填完分子后按 Tab 到
 要在电脑上连续出题，启动以下程序，逐行输入，按 Enter 求值。按 Ctrl+Z 再按 Enter 结束输入。
 
 ```powershell
-.\build\core-host\pocketcas.exe
+.\build\core-host\open-picalc.exe
 ```
 
 ## 已验证的配置

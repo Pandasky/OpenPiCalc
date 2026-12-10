@@ -17,7 +17,7 @@ def read_reply(device, expr):
             continue
         line = reply.decode("utf-8", errors="replace").strip()
         reply.clear()
-        if line and line != "PocketCas ready" and not line.startswith(":1: syntax error"):
+        if line and line not in ("OpenPiCalc ready", "PocketCas ready") and not line.startswith(":1: syntax error"):
             return line
     raise SystemExit(f"No complete result for {expr!r} on {device.port}")
 

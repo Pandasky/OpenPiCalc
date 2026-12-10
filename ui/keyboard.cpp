@@ -1,7 +1,7 @@
 #include "keyboard.hpp"
 #include <string_view>
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 namespace {
 using Keys = const char*[Keyboard::rows][Keyboard::columns];
 constexpr Keys numbers = {

@@ -1,7 +1,7 @@
 #include "worksheet.hpp"
 #include <algorithm>
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 namespace {
 // Very long Giac output stays readable as plain text without recursively parsing it.
 Layout plain(const std::string& text, int size, int pan, int width) {

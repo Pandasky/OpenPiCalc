@@ -1,7 +1,7 @@
 #pragma once
 #include "editor.hpp"
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 class Keyboard {
 public:
     static constexpr int rows = 4, columns = 8;

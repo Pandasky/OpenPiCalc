@@ -3,7 +3,7 @@
 // Giac gen.h exposes this C ABI on desktop and embedded builds.
 extern "C" const char* caseval(const char*);
 
-namespace pocketcas {
+namespace openpicalc {
 Session& Session::current() {
     static Session session;
     return session;
