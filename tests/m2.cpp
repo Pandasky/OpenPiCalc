@@ -182,7 +182,42 @@ void division_checks() {
     }
 }
 
+void draft_space_checks() {
+    Editor ed;
+    for (int count=0;count<=32;++count) {
+        if (count==0 || count==2 || count==8 || count==32) {
+            const auto sheet=compose(ed,1280,300);
+            const auto& draft=row(sheet,RowKind::draft);
+            auto caret=draft.math.caret(ed.cursor);
+            check(draft.bottom-draft.top==84 && draft.axis-draft.top==42 &&
+                  draft.bottom-draft.axis-caret.height/2==26,"center short draft with 26px below the caret");
+            if (count>=2) check(draft.bottom==300 &&
+                row(sheet,RowKind::answer,count-2).math.caret(0).height==26,
+                "full history reserves bottom draft space at compact history size");
+        }
+        if (count<32) { type(ed,"9/12"); ed.press("Enter"); }
+    }
+    ed.press("Frac"); ed.press("9"); ed.press("Next"); ed.press("5");
+    auto sheet=compose(ed,1280,300);
+    const auto& single=row(sheet,RowKind::draft);
+    check(single.bottom-single.top==84,"one-level fraction fits the reserved draft");
+    ed.press("Power"); ed.press("2");
+    auto nested=compose(ed,1280,300);
+    const auto& draft=row(nested,RowKind::draft);
+    auto caret=draft.math.caret(ed.cursor);
+    check(draft.top<single.top && draft.bottom==300 &&
+          draft.axis+caret.y+caret.height/2<=draft.bottom,"nested formula grows upward with caret visible");
+    auto retained=vertical_sheet(ed,1280,300);
+    const auto& older=row(retained,RowKind::expression,0);
+    auto scrolled=compose(ed,1280,300,retained.scroll_limit);
+    check(older.top+retained.scroll_limit==0 && row(scrolled,RowKind::expression,0).top==0,
+          "oldest history entry remains reachable with the larger draft");
+    check(nested.tap(ed,draft.x+caret.x,draft.axis+caret.y) &&
+          ed.cursor==caret.offset,"touch editing follows enlarged draft coordinates");
+}
+
 int main() {
+    draft_space_checks();
     division_checks();
     backspace_checks();
     openpicalc::DisplayPages ring;

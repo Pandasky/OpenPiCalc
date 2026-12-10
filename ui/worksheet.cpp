@@ -23,7 +23,9 @@ static Worksheet compose_rows(const Editor& editor, int width, int height, int s
     sheet.scroll = std::max(0,scroll);
     int y = height + sheet.scroll;
     auto append = [&](RowKind kind,size_t index,Layout math) {
-        const int band = std::max(40, math.above + math.below + 10);
+        // Give a short draft the same editing space as a one-level fraction.
+        const int min_height = kind==RowKind::draft ? std::min(84,height) : 40;
+        const int band = std::max(min_height, math.above + math.below + 10);
         const int top = y-band;
         int x = margin;
         int axis = top + (band-math.above-math.below)/2 + math.above;
