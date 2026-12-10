@@ -66,18 +66,21 @@ Layout Editor::draft_layout() const {
 void Editor::recall(size_t index, bool answer) {
     if (index >= history.size()) return;
     const auto& item = history[index];
-    std::string copy = answer ? operand(item.answer) : item.input;
-    if (!input.empty() && !answer) copy = operand(copy);
+    std::string copy=answer ? item.answer : item.input;
+    std::vector<int> bars=answer ? std::vector<int>{} : item.fraction_bars;
+    if (copy.size()<=limit) restore_fractions(copy,bars);
+    if (answer || !input.empty()) {
+        auto wrapped=operand(copy);
+        if (wrapped!=copy) for (int& bar:bars) ++bar;
+        copy=std::move(wrapped);
+    }
     if (input.size() + copy.size() > limit) {
         result = "Input limit: 128 characters";
         error = true;
         return;
     }
     for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(copy.size());
-    if (!answer) {
-        int wrap=copy!=item.input ? 1 : 0;
-        for (int bar:item.fraction_bars) fraction_bars.push_back(cursor+wrap+bar);
-    }
+    for (int bar:bars) fraction_bars.push_back(cursor+bar);
     input.insert(cursor, copy);
     cursor += int(copy.size());
     latest_large = false;

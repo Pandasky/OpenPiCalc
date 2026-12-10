@@ -46,6 +46,9 @@ struct Layout {
     int hit(int x, int y) const;
 };
 
+// Convert the history typesetter's fractions into editable Frac fields.
+void restore_fractions(std::string& text,std::vector<int>& bars);
+
 // Coordinates are relative to the left edge and the expression's math axis.
 Layout layout(const std::string& text, bool result = false, int font_px = 32,
               const std::vector<int>* fraction_bars = nullptr);

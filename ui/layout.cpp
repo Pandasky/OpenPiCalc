@@ -54,19 +54,22 @@ struct Typesetter {
             const auto& v=boxes[id];
             return add({group,a,b,z,v.w,v.up,v.down,{id}});
         }
-        int depth=0, low=-1, product=-1, exponent=-1;
+        int depth=0, relation=-1, low=-1, product=-1, exponent=-1;
         for (int i=a; i<b; ++i) {
             char c=s[i];
             if (c=='(') ++depth;
             else if (c==')') depth=std::max(0,depth-1);
             else if (depth==0) {
-                if (c==',' || ((c=='+' || c=='-') && i>a &&
+                if (c=='=') relation=i;
+                bool scientific=i>=a+2 && (s[i-1]=='e' || s[i-1]=='E') &&
+                    (std::isdigit(static_cast<unsigned char>(s[i-2])) || s[i-2]=='.');
+                if (c==',' || ((c=='+' || c=='-') && i>a && !scientific &&
                     std::string("+-*/^,(").find(s[i-1])==std::string::npos)) low=i;
                 if (c=='*' || c=='/') product=i;
                 if (c=='^' && exponent<0) exponent=i;
             }
         }
-        int op=low>=0 ? low : product>=0 ? product : exponent;
+        int op=relation>=0 ? relation : low>=0 ? low : product>=0 ? product : exponent;
         if (op>=0) {
             char c=s[op];
             if (c=='/' && fraction_bars &&
@@ -173,6 +176,34 @@ struct Typesetter {
         }
     }
 };
+}
+void restore_fractions(std::string& text,std::vector<int>& bars) {
+    if (text.find('/')==std::string::npos) return;
+    // Other Giac syntax (strings, lists, assignments, etc.) must round trip verbatim.
+    if (text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-*/^()=,")!=std::string::npos) return;
+    Typesetter t{text,false,nullptr,{},{}};
+    t.parse(0,int(text.size()),32);
+    std::vector<int> opens(text.size()+1), closes(text.size()+1);
+    std::vector<bool> fraction(text.size());
+    for (const auto& box:t.boxes) {
+        if (box.kind!=Kind::fraction) continue;
+        fraction[t.boxes[box.children.front()].b]=true;
+        for (int id:box.children) {
+            const auto& part=t.boxes[id];
+            if (part.kind!=group) { ++opens[part.a]; ++closes[part.b]; }
+        }
+    }
+    std::string draft;
+    bars.clear();
+    for (size_t i=0;i<=text.size();++i) {
+        draft.append(closes[i],')');
+        draft.append(opens[i],'(');
+        if (i<text.size()) {
+            if (fraction[i]) bars.push_back(int(draft.size()));
+            draft+=text[i];
+        }
+    }
+    text.swap(draft);
 }
 Layout layout(const std::string& text,bool result,int font_px,const std::vector<int>* fraction_bars) {
     Typesetter t{text,result,fraction_bars,{},{}};
