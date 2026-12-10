@@ -87,7 +87,7 @@ def build(target):
         staging.replace(archive)
         print("Built", archive)
     else:
-        exe = out / "pocketcas.exe"
+        exe = out / "open-picalc.exe"
         subprocess.run([*cxx, *arch, "-Os", "-Wl,--gc-sections", ROOT / "host/main.cpp",
                         ROOT / "core/giac_session.cpp", *objects, "-o", exe], env=env, check=True)
         verify(exe)

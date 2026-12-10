@@ -1,4 +1,4 @@
-# PocketCas · Tab5 离线 CAS 计算器
+# OpenPiCalc · Tab5 离线 CAS 计算器
 
 测试记录和文件名中的短版本号对应本仓库的源码快照。设备可能显示原构建编号，核对已有固件时请使用记录中的镜像校验值。
 
@@ -77,7 +77,7 @@
 要在电脑上连续出题，启动以下程序，逐行输入，按 Enter 求值。按 Ctrl+Z 再按 Enter 结束输入。
 
 ```powershell
-.\build\core-host\pocketcas.exe
+.\build\core-host\open-picalc.exe
 ```
 
 ## 已验证的配置

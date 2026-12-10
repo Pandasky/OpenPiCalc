@@ -2,7 +2,7 @@
 
 #include "editor.hpp"
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 enum class RowKind { draft, expression, answer, message };
 struct SheetLine {
     RowKind kind;

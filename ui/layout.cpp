@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <limits>
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 namespace {
 enum Kind { glyphs, sequence, fraction, power, radical, group };
 int advance(int height) { return (6*height+4)/8; }

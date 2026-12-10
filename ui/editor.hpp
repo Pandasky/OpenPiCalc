@@ -4,7 +4,7 @@
 #include <vector>
 #include <deque>
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 
 struct Calculation { std::string input, answer; };
 struct Editor {

@@ -13,9 +13,9 @@ namespace {
 constexpr unsigned internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 constexpr unsigned external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
 
-pocketcas::Result evaluate(const char* line, size_t count) {
+openpicalc::Result evaluate(const char* line, size_t count) {
     try {
-        return pocketcas::Session::current().evaluate(std::string(line, count));
+        return openpicalc::Session::current().evaluate(std::string(line, count));
     } catch (const std::bad_alloc&) {
         return {false, "out of memory"};
     } catch (const std::exception& error) {
@@ -23,7 +23,7 @@ pocketcas::Result evaluate(const char* line, size_t count) {
     }
 }
 
-void print_result(const pocketcas::Result& result) {
+void print_result(const openpicalc::Result& result) {
     printf("%s%s\n", result.ok ? "" : "ERROR ", result.text.c_str());
 }
 
@@ -54,7 +54,7 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
     usb_serial_jtag_vfs_use_driver();
     setvbuf(stdout, nullptr, _IONBF, 0);
-    puts("PocketCas ready");
+    puts("OpenPiCalc ready");
     const bool touch_ready = touch_begin();
     if (!touch_ready) puts("ERROR M2 display initialization failed");
 

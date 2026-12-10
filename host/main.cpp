@@ -2,7 +2,7 @@
 #include <iostream>
 
 int main(int argc, char** argv) {
-    auto& session = pocketcas::Session::current();
+    auto& session = openpicalc::Session::current();
     auto evaluate = [&](const std::string& expression) {
         auto result = session.evaluate(expression);
         std::cout << (result.ok ? "" : "ERROR ") << result.text << std::endl;
@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
     if (argc == 2)
         return evaluate(argv[1]) ? 0 : 1;
     if (argc != 1) {
-        std::cerr << "Usage: pocketcas [expression]\n";
+        std::cerr << "Usage: open-picalc [expression]\n";
         return 2;
     }
     std::string line;

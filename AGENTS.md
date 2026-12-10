@@ -1,4 +1,4 @@
-# PocketCas 项目协作约定
+# OpenPiCalc 项目协作约定
 
 ## UI 与交互设计
 

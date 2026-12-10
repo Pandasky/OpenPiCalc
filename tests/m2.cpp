@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <iostream>
 
-using namespace pocketcas::ui;
+using namespace openpicalc::ui;
 void check(bool ok,const char* name) {
     if (!ok) { std::cerr<<"FAIL "<<name<<'\n'; std::exit(1); }
     std::cout<<"PASS "<<name<<'\n';
@@ -115,7 +115,7 @@ void backspace_checks() {
 }
 int main() {
     backspace_checks();
-    pocketcas::DisplayPages ring;
+    openpicalc::DisplayPages ring;
     uint32_t epoch=UINT32_MAX-1;
     check(ring.writable(epoch)==1,"initial draw avoids active page zero");
     ring.submit(1,epoch);

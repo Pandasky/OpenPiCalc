@@ -15,10 +15,10 @@
 #include <new>
 
 namespace {
-using namespace pocketcas::ui;
+using namespace openpicalc::ui;
 M5GFX screen;
 lgfx::Panel_DSI* dpi=nullptr;
-pocketcas::DisplayPages page_ring;
+openpicalc::DisplayPages page_ring;
 void* buffers[3]={};
 uint32_t refresh_epoch=0;
 bool IRAM_ATTR refresh_done(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_t*,void*) {
@@ -206,7 +206,7 @@ bool touch_begin() {
     screen.setAutoDisplay(false);
     worksheet();
     if (!present()) return false;
-    printf("PocketCas M2 display %dx%d\n",int(screen.width()),int(screen.height()));
+    printf("OpenPiCalc M2 display %dx%d\n",int(screen.width()),int(screen.height()));
     return true;
 }
 void touch_status(bool ready) {

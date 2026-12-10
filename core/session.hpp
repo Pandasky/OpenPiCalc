@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace pocketcas {
+namespace openpicalc {
 struct Result {
     bool ok;
     std::string text;
@@ -20,3 +20,6 @@ private:
     Session() = default;
 };
 }
+
+// Keep existing frontends source-compatible after the project rename.
+namespace pocketcas = openpicalc;

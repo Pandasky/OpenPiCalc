@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace pocketcas::ui {
+namespace openpicalc::ui {
 namespace {
 std::string operand(const std::string& value) {
     if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")==std::string::npos)
