@@ -45,7 +45,7 @@ static Worksheet compose_rows(const Editor& editor, int width, int height, int s
         y -= band;
     };
     if (editor.error) append(RowKind::message,0,plain(editor.result,24,pan,available));
-    append(RowKind::draft,0,layout(editor.input));
+    append(RowKind::draft,0,editor.draft_layout());
     for (size_t i=editor.history.size(); i>0 && (retain || y>0); --i) {
         const auto& entry = editor.history[i-1];
         int size = i==editor.history.size() && editor.latest_large ? 32 : 26;

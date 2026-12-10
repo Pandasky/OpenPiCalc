@@ -14,7 +14,7 @@ void type(Editor& editor,const std::string& text) {
     for (char c:text) editor.press(std::string(1,c));
 }
 void tap_digit_end(Editor& ed,char ch) {
-    auto view=layout(ed.input);
+    auto view=ed.draft_layout();
     for (const auto& m:view.marks) if (m.character==ch) {
         ed.cursor=view.hit(m.x+6*m.font_px/8-2,m.y+m.font_px/2);
         return;
@@ -107,13 +107,52 @@ void backspace_checks() {
     type(ed,"2*"); ed.press("Frac"); ed.press("Del");
     check(ed.input=="2*" && ed.cursor==2,"cancel a fraction after a product without consuming the left operand");
     ed.press("Frac"); ed.press("9");
-    auto fraction=layout(ed.input);
+    auto fraction=ed.draft_layout();
     for (const auto& mark:fraction.marks) if (mark.kind==Mark::slot)
         ed.cursor=fraction.hit(mark.x+mark.w/2,mark.y+mark.h/2);
     ed.press("Del");
     check(ed.input=="2*(9)/()" && ed.cursor==4,"empty denominator after a product returns to the preceding numerator");
 }
+std::string letters(const Layout& math) {
+    std::string visible;
+    for (const auto& m:math.marks) if (m.kind==Mark::letter) visible+=m.character;
+    return visible;
+}
+
+void division_checks() {
+    Editor ed;
+    type(ed,"9/5");
+    auto draft=ed.draft_layout();
+    check(letters(draft)=="9/5" && draft.caret(3).y==0,"typed slash is visible on the baseline");
+    ed.press("Del");
+    check(letters(ed.draft_layout())=="9/" && ed.draft_layout().marks.size()==2,"incomplete linear division has no placeholder");
+    ed.press("Del");
+    check(ed.input=="9" && ed.cursor==1,"second delete removes the slash");
+    ed.press("Clear"); type(ed,"9/12"); ed.press("Enter");
+    auto sheet=compose(ed,1280,300);
+    auto& input=row(sheet,RowKind::expression).math;
+    auto& answer=row(sheet,RowKind::answer).math;
+    check(ed.result=="3/4" && input.caret(0).y<0 && input.caret(2).y>0 &&
+          answer.caret(0).y<0 && answer.caret(2).y>0,"Enter stacks original 9/12 and exact result 3/4");
+    ed.recall(0,false);
+    check(letters(ed.draft_layout())=="9/12","recalled linear division is editable inline again");
+    ed.press("Clear"); type(ed,"(9)/(5)");
+    check(letters(ed.draft_layout())=="(9)/(5)","manually grouped operands preserve the typed slash");
+    ed.press("Del");
+    check(ed.input=="(9)/(5","raw parentheses retain character deletion");
+    ed.press("Clear"); ed.press("Frac"); ed.press("9"); ed.press("Next"); ed.press("5");
+    check(letters(ed.draft_layout())=="95" && ed.draft_layout().caret(ed.cursor).y>0,
+          "Frac is stacked immediately");
+    ed.press("Enter"); type(ed,"1/2+"); ed.recall(1,false);
+    check(letters(ed.draft_layout())=="1/2+(95)","inline and recalled stacked fractions coexist");
+    ed.cursor=0; ed.press("2"); ed.press("Del");
+    check(letters(ed.draft_layout())=="1/2+(95)","edits before a template preserve its fraction bar");
+    ed.press("Clear"); type(ed,"9/5+1"); ed.press("Enter");
+    check(ed.result=="14/5","linear slash retains division precedence");
+}
+
 int main() {
+    division_checks();
     backspace_checks();
     openpicalc::DisplayPages ring;
     uint32_t epoch=UINT32_MAX-1;
@@ -178,7 +217,7 @@ int main() {
     check(glyphs=="(x-1)(x+1)","factored display");
     Editor frac;
     frac.press("Frac"); frac.press("2");
-    auto slots=layout(frac.input);
+    auto slots=frac.draft_layout();
     for (auto m:slots.marks) if (m.kind==Mark::slot)
         frac.cursor=slots.hit(m.x+m.w/2,m.y+m.h/2);
     frac.press("5");
@@ -205,7 +244,7 @@ int main() {
     check(nest.result=="7","cursor and deletion");
     Editor power;
     power.press("3"); power.press("Power"); type(power,"2+1");
-    auto view=layout(power.input);
+    auto view=power.draft_layout();
     check(view.field_at(power.cursor) && view.caret(power.cursor).y<0,"exponent stays active through addition");
     power.press("Left"); power.press("Right");
     check(power.cursor==6 && power.input=="3^(2+1)","right advances one character inside exponent");
@@ -214,7 +253,7 @@ int main() {
     power.press("Power"); power.press("2");
     check(power.input=="27^(2)","power key continues from previous exact result");
     power.press("Clear"); power.press("3"); power.press("Power"); power.press("2"); power.press("Right");
-    view=layout(power.input);
+    view=power.draft_layout();
     check(!view.field_at(power.cursor) && view.caret(power.cursor).y==0,"exit exponent restores baseline and removes highlight");
     type(power,"+1"); power.press("Enter");
     check(power.result=="10","baseline addition evaluates outside power");
@@ -224,7 +263,7 @@ int main() {
         keys.activate(0,6,root); root.press("4");
         check(root.input=="sqrt((9)/(4))" && root.history.empty(),"Next fills denominator without evaluating");
         root.press("Right");
-        view=layout(root.input);
+        view=root.draft_layout();
         const auto* field=view.field_at(root.cursor);
         check(field && field->begin==5 && view.caret(root.cursor).y==0,"exit fraction returns to radical field");
         if (outside) root.press("Right");
@@ -237,7 +276,7 @@ int main() {
     Editor nested_power;
     nested_power.press("Frac"); nested_power.press("Next"); nested_power.press("3");
     nested_power.press("Power"); nested_power.press("2"); nested_power.press("Right");
-    view=layout(nested_power.input);
+    view=nested_power.draft_layout();
     const auto* denominator=view.field_at(nested_power.cursor);
     check(denominator && view.caret(nested_power.cursor).y==denominator->axis && denominator->axis>0,
           "leaving a nested exponent puts caret on denominator axis");
@@ -245,7 +284,7 @@ int main() {
     nested_power.press("+"); nested_power.press("1");
     check(nested_power.input=="()/(3^(2+1))","tap superscript to edit exponent independently");
     nested_power.press("Next"); nested_power.press("Next"); nested_power.press("Left");
-    view=layout(nested_power.input);
+    view=nested_power.draft_layout();
     check(view.field_at(nested_power.cursor) && view.field_at(nested_power.cursor)->axis>0,
           "left from fraction end re-enters denominator");
 }
