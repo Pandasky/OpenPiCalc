@@ -21,6 +21,10 @@
 | 新题点 3、幂、2、→、+、1、Enter | 指数底色在按 → 后消失，+1 出现在主行，结果为 10 |
 | 新题点 sqrt、Frac、9、Next、4、→、→、+、1、Enter | 第一次 → 回到根号内，第二次 → 回到根号外，结果为 5/2 |
 
+在 Tab5 上编辑分式时，每次点 `Del` 都按当前光标位置处理。输入 `9/4` 后，光标留在分母末尾。点一次删除 4，立即填 5 并按 Enter 可得到 `9/5`。若分母留空，再点一次会回到分子 9 末尾。继续退格先删除 9，再移除整个空分式。误点 `Frac` 后可以按一次 `Del` 撤掉。指数同理，在 `3²` 的指数末尾退格，先删除 2，再撤掉空指数并保留 3。两次点按之间的间隔不限。
+
+TI‑Nspire CX II CAS 可用 Ctrl + ÷ 建立分式，填完分子后按 Tab 到分母。退格的对照步骤是输入 9、Tab、4，在 4 后按 Del，再在空分母按 Del。手册说明 Del 删除光标前一个字符；第二次按键后的光标位置和横线状态仍待 TI 真机验证。[TI 分式示例](https://education.ti.com/en/customer-support/knowledge-base/ti-nspire-family/product-usage/34232) · [TI 手持机按键](https://education.ti.com/html/eguides/nspire/EG_Nspire/EN/content/m_hh_gs/gsc_cx_hh_keys.HTML)
+
 编辑器和排版在 `ui/`，串口与触屏在同一个任务中依次调用 `core/session.hpp`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
 
 首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)

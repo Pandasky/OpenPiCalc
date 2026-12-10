@@ -76,7 +76,45 @@ void history_checks() {
     wide.press("7"); wide.recall(0,true);
     check(wide.error && wide.input=="7" && wide.cursor==1,"oversize recall preserves draft and cursor");
 }
+void backspace_checks() {
+    Editor ed;
+    ed.press("3"); ed.press("Power"); ed.press("Del");
+    check(ed.input=="3" && ed.cursor==1,"delete a new exponent and keep the base");
+    ed.press("Power"); ed.press("2"); ed.press("Del");
+    check(ed.input=="3^()" && ed.cursor==3,"delete exponent digit and keep empty field");
+    ed.press("Del");
+    check(ed.input=="3" && ed.cursor==1,"delete empty exponent on the next independent press");
+    ed.press("Clear"); ed.press("Frac"); ed.press("9"); ed.press("Next"); ed.press("4");
+    ed.press("Del");
+    check(ed.input=="(9)/()" && ed.cursor==5,"first delete leaves caret in empty denominator");
+    ed.press("5"); ed.press("Enter");
+    check(ed.result=="9/5","replacement denominator evaluates correctly");
+    ed.recall(0,false); ed.press("Left"); ed.press("Del"); ed.press("Del");
+    check(ed.input=="(9)/()" && ed.cursor==2,"second delete moves to numerator end with the fraction intact");
+    ed.press("Del");
+    check(ed.input=="()/()" && ed.cursor==1,"last numerator digit leaves the empty fraction intact");
+    ed.press("Del");
+    check(ed.input.empty() && ed.cursor==0,"delete empty fraction from numerator");
+    ed.press("sqrt"); ed.press("Frac"); ed.press("Next"); ed.press("Del");
+    check(ed.input=="sqrt()" && ed.cursor==5,"delete empty fraction from denominator inside radical");
+    ed.press("3"); ed.press("Power"); ed.press("Del");
+    check(ed.input=="sqrt(3)" && ed.cursor==6,"nested exponent removal preserves outer radical");
+    ed.press("Clear"); ed.press("Frac"); ed.press("Next"); ed.press("4");
+    tap_digit_end(ed,'4'); ed.press("Left"); ed.press("Del"); ed.press("Del");
+    check(ed.input=="()/(4)","empty numerator deletion preserves a filled denominator");
+    ed.press("Clear"); ed.press("Frac"); ed.press("Del");
+    check(ed.input.empty() && ed.cursor==0,"immediately cancel an accidental fraction");
+    type(ed,"2*"); ed.press("Frac"); ed.press("Del");
+    check(ed.input=="2*" && ed.cursor==2,"cancel a fraction after a product without consuming the left operand");
+    ed.press("Frac"); ed.press("9");
+    auto fraction=layout(ed.input);
+    for (const auto& mark:fraction.marks) if (mark.kind==Mark::slot)
+        ed.cursor=fraction.hit(mark.x+mark.w/2,mark.y+mark.h/2);
+    ed.press("Del");
+    check(ed.input=="2*(9)/()" && ed.cursor==4,"empty denominator after a product returns to the preceding numerator");
+}
 int main() {
+    backspace_checks();
     pocketcas::DisplayPages ring;
     uint32_t epoch=UINT32_MAX-1;
     check(ring.writable(epoch)==1,"initial draw avoids active page zero");

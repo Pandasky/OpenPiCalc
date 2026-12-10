@@ -1,6 +1,7 @@
 #include "editor.hpp"
 #include "../core/session.hpp"
 #include <algorithm>
+#include <cctype>
 
 namespace pocketcas::ui {
 namespace {
@@ -8,6 +9,52 @@ std::string operand(const std::string& value) {
     if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")==std::string::npos)
         return value;
     return "(" + value + ")";
+}
+
+int matching_paren(const std::string& text,int pos) {
+    const char first=text[pos];
+    const int step=first=='(' ? 1 : -1;
+    int depth=1;
+    for (int i=pos+step;i>=0 && i<int(text.size());i+=step) {
+        if (text[i]==first) ++depth;
+        else if ((text[i]=='(' || text[i]==')') && --depth==0) return i;
+    }
+    return -1;
+}
+
+// Handle the hidden delimiters of ^(...) and (...)/(...), including when a
+// fraction follows another operator on the same line. Only examine the group
+// immediately left of the caret, so a nested edit cannot consume its parent.
+bool backspace_template(std::string& text,int& cursor) {
+    int edge=cursor-1;
+    if (text[edge]!='(' && text[edge]!=')') return false;
+    int other=matching_paren(text,edge);
+    if (other<0) return false;
+    int open=std::min(edge,other), close=std::max(edge,other);
+    int start=open, end=close, previous=open;
+    bool empty=false;
+    if (open>0 && text[open-1]=='^') {
+        start=previous=open-1;
+        empty=close==open+1;
+    } else {
+        if (open>=2 && text.compare(open-2,3,")/(")==0) {
+            previous=open-2; // end of numerator content
+            start=matching_paren(text,previous);
+        } else if (text.compare(close,3,")/(")==0) {
+            end=matching_paren(text,close+2);
+        } else return false;
+        if (start<0 || end<0) return false;
+        // A function call or exponent before a slash owns its parentheses.
+        if (start>0 && (std::isalpha(static_cast<unsigned char>(text[start-1])) ||
+                        text[start-1]=='^')) return false;
+        empty=end-start==4;
+    }
+    if (edge==close) cursor=close; // re-enter the field from the right
+    else if (empty) {
+        text.erase(start,end-start+1);
+        cursor=start;
+    } else cursor=previous;
+    return true;
 }
 }
 void Editor::recall(size_t index, bool answer) {
@@ -53,7 +100,7 @@ void Editor::press(const std::string& key) {
     if (key == "Clear") { input.clear(); cursor = 0; }
     else if (key == "Del") {
         if (!cursor) return;
-        input.erase(--cursor, 1);
+        if (!backspace_template(input,cursor)) input.erase(--cursor,1);
     } else if (key == ")" && cursor < int(input.size()) && input[cursor] == ')') {
         ++cursor;
         return;
