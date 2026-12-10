@@ -25,7 +25,7 @@ int matching_paren(const std::string& text,int pos) {
 // Handle the hidden delimiters of ^(...) and (...)/(...), including when a
 // fraction follows another operator on the same line. Only examine the group
 // immediately left of the caret, so a nested edit cannot consume its parent.
-bool backspace_template(std::string& text,int& cursor) {
+bool backspace_template(std::string& text,int& cursor,const std::vector<int>& bars) {
     int edge=cursor-1;
     if (text[edge]!='(' && text[edge]!=')') return false;
     int other=matching_paren(text,edge);
@@ -37,13 +37,15 @@ bool backspace_template(std::string& text,int& cursor) {
         start=previous=open-1;
         empty=close==open+1;
     } else {
+        int slash=close+1;
         if (open>=2 && text.compare(open-2,3,")/(")==0) {
+            slash=open-1;
             previous=open-2; // end of numerator content
             start=matching_paren(text,previous);
         } else if (text.compare(close,3,")/(")==0) {
             end=matching_paren(text,close+2);
         } else return false;
-        if (start<0 || end<0) return false;
+        if (start<0 || end<0 || std::find(bars.begin(),bars.end(),slash)==bars.end()) return false;
         // A function call or exponent before a slash owns its parentheses.
         if (start>0 && (std::isalpha(static_cast<unsigned char>(text[start-1])) ||
                         text[start-1]=='^')) return false;
@@ -57,6 +59,10 @@ bool backspace_template(std::string& text,int& cursor) {
     return true;
 }
 }
+Layout Editor::draft_layout() const {
+    return layout(input,false,32,&fraction_bars);
+}
+
 void Editor::recall(size_t index, bool answer) {
     if (index >= history.size()) return;
     const auto& item = history[index];
@@ -66,6 +72,11 @@ void Editor::recall(size_t index, bool answer) {
         result = "Input limit: 128 characters";
         error = true;
         return;
+    }
+    for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(copy.size());
+    if (!answer) {
+        int wrap=copy!=item.input ? 1 : 0;
+        for (int bar:item.fraction_bars) fraction_bars.push_back(cursor+wrap+bar);
     }
     input.insert(cursor, copy);
     cursor += int(copy.size());
@@ -84,8 +95,9 @@ void Editor::press(const std::string& key) {
             result = value.text;
             error = !value.ok;
             if (value.ok) {
-                history.push_back({input, result});
+                history.push_back({input, result, fraction_bars});
                 if (history.size() > history_limit) history.pop_front();
+                fraction_bars.clear();
                 input.clear();
                 cursor = 0;
                 latest_large = true;
@@ -94,13 +106,20 @@ void Editor::press(const std::string& key) {
         return;
     }
     if (key == "Left" || key == "Right" || key == "Next") {
-        cursor = layout(input).move(cursor,key);
+        cursor = draft_layout().move(cursor,key);
         return;
     }
-    if (key == "Clear") { input.clear(); cursor = 0; }
+    if (key == "Clear") { fraction_bars.clear(); input.clear(); cursor = 0; }
     else if (key == "Del") {
         if (!cursor) return;
-        if (!backspace_template(input,cursor)) input.erase(--cursor,1);
+        int old_size=int(input.size());
+        if (!backspace_template(input,cursor,fraction_bars)) input.erase(--cursor,1);
+        int removed=old_size-int(input.size());
+        if (removed) {
+            auto erased=[&](int bar){return bar>=cursor && bar<cursor+removed;};
+            fraction_bars.erase(std::remove_if(fraction_bars.begin(),fraction_bars.end(),erased),fraction_bars.end());
+            for (int& bar:fraction_bars) if (bar>=cursor) bar-=removed;
+        }
     } else if (key == ")" && cursor < int(input.size()) && input[cursor] == ')') {
         ++cursor;
         return;
@@ -118,6 +137,8 @@ void Editor::press(const std::string& key) {
             (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power"))
             insert = operand(history.back().answer) + insert;
         if (input.size() + insert.size() > limit) { result = "Input limit: 128 characters"; error = true; return; }
+        for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(insert.size());
+        if (key=="Frac") fraction_bars.push_back(cursor+2);
         input.insert(cursor, insert);
         cursor += int(insert.size()) - back;
     }

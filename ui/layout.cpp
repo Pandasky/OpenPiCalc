@@ -18,6 +18,7 @@ struct Box {
 struct Typesetter {
     const std::string& s;
     bool output;
+    const std::vector<int>* fraction_bars;
     std::vector<Box> boxes;
     Layout view;
 
@@ -68,6 +69,14 @@ struct Typesetter {
         int op=low>=0 ? low : product>=0 ? product : exponent;
         if (op>=0) {
             char c=s[op];
+            if (c=='/' && fraction_bars &&
+                std::find(fraction_bars->begin(),fraction_bars->end(),op)==fraction_bars->end()) {
+                std::vector<int> parts;
+                if (a<op) parts.push_back(parse(a,op,z));
+                parts.push_back(literal(op,op+1,z));
+                if (op+1<b) parts.push_back(parse(op+1,b,z));
+                return join(a,b,z,std::move(parts));
+            }
             int l=parse(a,op,z,c=='/');
             int r=parse(op+1,b,c=='^' ? std::max(20,z-8) : z,c=='/' || c=='^');
             const auto& left=boxes[l];
@@ -165,8 +174,8 @@ struct Typesetter {
     }
 };
 }
-Layout layout(const std::string& text,bool result,int font_px) {
-    Typesetter t{text,result,{},{}};
+Layout layout(const std::string& text,bool result,int font_px,const std::vector<int>* fraction_bars) {
+    Typesetter t{text,result,fraction_bars,{},{}};
     int id=t.parse(0,int(text.size()),font_px);
     t.place(id,0,0);
     t.view.width=t.boxes[id].w;

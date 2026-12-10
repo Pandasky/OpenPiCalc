@@ -6,14 +6,17 @@
 
 namespace openpicalc::ui {
 
-struct Calculation { std::string input, answer; };
+struct Layout;
+struct Calculation { std::string input, answer; std::vector<int> fraction_bars; };
 struct Editor {
     static constexpr int limit = 128;
     static constexpr size_t history_limit = 32;
     std::deque<Calculation> history;
     bool latest_large = false;
     std::string input;
+    std::vector<int> fraction_bars; // Slash offsets inserted by the Frac key.
     int cursor = 0;
+    Layout draft_layout() const;
     std::string result;
     bool error = false;
     void press(const std::string& key);
@@ -44,5 +47,6 @@ struct Layout {
 };
 
 // Coordinates are relative to the left edge and the expression's math axis.
-Layout layout(const std::string& text, bool result = false, int font_px = 32);
+Layout layout(const std::string& text, bool result = false, int font_px = 32,
+              const std::vector<int>* fraction_bars = nullptr);
 }
