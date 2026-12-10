@@ -139,7 +139,22 @@ void division_checks() {
     type(ed,"+1"); ed.press("Enter");
     check(ed.result=="7/4","continue outside recalled original fraction");
     ed.recall(0,true);
-    check(ed.fraction_bars.size()==1 && ed.draft_layout().caret(ed.cursor).y==0,"exact history answer recalls as editable fraction");
+    auto recalled=ed.draft_layout();
+    check(letters(recalled)=="34" && ed.fraction_bars.size()==1 &&
+          recalled.caret(ed.cursor).y==0 && recalled.caret(ed.cursor).x==recalled.width,
+          "recalled answer shows just the stacked digits with caret at its right edge");
+    Editor continued=ed;
+    type(continued,"+1"); continued.press("Enter");
+    check(continued.result=="7/4","add to standalone recalled fraction");
+    for (const char* key:{"^","Power"}) {
+        Editor squared=ed;
+        squared.press(key); squared.press("2"); squared.press("Enter");
+        check(squared.result=="9/16","power applies to the whole recalled fraction");
+    }
+    Editor divisor;
+    divisor.history=ed.history;
+    type(divisor,"2/"); divisor.recall(0,true); divisor.press("Enter");
+    check(divisor.result=="8/3","inserting a recalled fraction as divisor preserves precedence");
     tap_digit_end(ed,'4'); ed.press("Del"); ed.press("5"); ed.press("Enter");
     check(ed.result=="3/5","edit denominator of recalled exact answer");
     ed.press("Clear"); type(ed,"(9)/(5)");

@@ -22,6 +22,15 @@ int matching_paren(const std::string& text,int pos) {
     return -1;
 }
 
+// Return the start of a complete Frac template ending immediately before end.
+int fraction_start(const std::string& text,int end,const std::vector<int>& bars) {
+    if (!end || text[end-1]!=')') return -1;
+    int denominator=matching_paren(text,end-1);
+    if (denominator<3 || text.compare(denominator-2,3,")/(")!=0) return -1;
+    if (std::find(bars.begin(),bars.end(),denominator-1)==bars.end()) return -1;
+    return matching_paren(text,denominator-2);
+}
+
 // Handle the hidden delimiters of ^(...) and (...)/(...), including when a
 // fraction follows another operator on the same line. Only examine the group
 // immediately left of the caret, so a nested edit cannot consume its parent.
@@ -69,7 +78,8 @@ void Editor::recall(size_t index, bool answer) {
     std::string copy=answer ? item.answer : item.input;
     std::vector<int> bars=answer ? std::vector<int>{} : item.fraction_bars;
     if (copy.size()<=limit) restore_fractions(copy,bars);
-    if (answer || !input.empty()) {
+    bool single_fraction=fraction_start(copy,int(copy.size()),bars)==0;
+    if (!input.empty() || (answer && !single_fraction)) {
         auto wrapped=operand(copy);
         if (wrapped!=copy) for (int& bar:bars) ++bar;
         copy=std::move(wrapped);
@@ -139,7 +149,17 @@ void Editor::press(const std::string& key) {
         if (input.empty() && latest_large && !error && !result.empty() &&
             (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power"))
             insert = operand(history.back().answer) + insert;
-        if (input.size() + insert.size() > limit) { result = "Input limit: 128 characters"; error = true; return; }
+        // A stacked fraction is one base on screen. Group it for Giac only
+        // when a power is actually attached to its right edge.
+        int base=(key=="Power" || key=="^") ? fraction_start(input,cursor,fraction_bars) : -1;
+        size_t extra=base>=0 ? 2 : 0;
+        if (input.size() + insert.size() + extra > limit) { result = "Input limit: 128 characters"; error = true; return; }
+        if (base>=0) {
+            input.insert(base,1,'(');
+            for (int& bar:fraction_bars) if (bar>=base) ++bar;
+            ++cursor;
+            insert.insert(0,1,')');
+        }
         for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(insert.size());
         if (key=="Frac") fraction_bars.push_back(cursor+2);
         input.insert(cursor, insert);
