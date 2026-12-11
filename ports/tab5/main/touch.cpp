@@ -3,6 +3,7 @@
 #include "keyboard.hpp"
 #include "worksheet.hpp"
 #include "display_pages.hpp"
+#include "caret_blink.hpp"
 #include "memory_workload.hpp"
 #include "editor_checks.hpp"
 #include "esp_heap_caps.h"
@@ -34,6 +35,8 @@ struct Rect { int x,y,w,h; };
 struct PageState {
     bool initialized=false;
     bool undo_available=false;
+    bool current=false; // Same worksheet and keyboard as the last submitted frame.
+    bool caret_on=false;
     Keyboard::Page keys=Keyboard::Page::numbers;
     std::vector<Rect> ink_bounds;
 };
@@ -42,7 +45,9 @@ Editor editor;
 Worksheet sheet;
 int pan=0, scroll=0;
 bool retained=false, dirty=true;
-unsigned frames=0;
+CaretBlink blink;
+bool caret_in_view=false, submitted_caret_on=false;
+unsigned frames=0, paints=0;
 int64_t last_render_us=0;
 int press_x=0, press_y=0, previous_x=0, previous_y=0;
 enum class Drag { none, vertical, history_horizontal, draft_horizontal };
@@ -71,7 +76,8 @@ void draw_layout(const Layout& view,int x,int y,uint32_t color) {
         }
     }
 }
-void paint_worksheet(PageState& page) {
+bool paint_worksheet(PageState& page,bool show_caret) {
+    bool in_view=false;
     const int w=screen.width(), h=tabs_top(), shift=retained ? scroll : 0;
     screen.setClipRect(0,0,w,h);
     if (!page.initialized) screen.fillRect(0,0,w,h,bg);
@@ -100,10 +106,13 @@ void paint_worksheet(PageState& page) {
             draw_layout(line.math,line.x,axis,color);
         if (line.kind==RowKind::draft) {
             auto caret=line.math.caret(editor.cursor);
-            screen.drawFastVLine(line.x+caret.x-2,axis+caret.y-caret.height/2,caret.height,accent);
+            int x=line.x+caret.x-2, y=axis+caret.y-caret.height/2;
+            in_view=x>=0 && x<w && y<h && y+caret.height>0;
+            if (show_caret && in_view) screen.drawFastVLine(x,y,caret.height,accent);
         }
     }
     screen.clearClipRect();
+    return in_view;
 }
 void worksheet(int requested_scroll=0,int requested_pan=0) {
     sheet=compose(editor,screen.width(),tabs_top(),requested_scroll,requested_pan,sheet.draft_pan);
@@ -176,27 +185,45 @@ void keyboard() {
         for (int col=0;col<cols;++col) draw_key(row,col);
 }
 bool present() {
-    if (!dirty) return false;
-    int index=page_ring.writable(epoch());
+    const int64_t start=esp_timer_get_time();
+    const bool show_caret=blink.visible(start);
+    if (!dirty && (!caret_in_view || submitted_caret_on==show_caret)) return false;
+    int preferred=-1;
+    if (!dirty) {
+        for (int i=0;i<3;++i)
+            if (pages[i].current && pages[i].caret_on==show_caret) { preferred=i; break; }
+    }
+    int index=page_ring.writable(epoch(),preferred);
     if (index<0) return false;
     auto& page=pages[index];
-    int64_t start=esp_timer_get_time();
-    page.ink_bounds.reserve(sheet.lines.size()*2);
-    dpi->setDrawBuffer(buffers[index]);
-    paint_worksheet(page);
-    if (!page.initialized || page.keys!=keys.page()) keyboard();
-    else if (keys.page()==Keyboard::Page::numbers && page.undo_available!=editor.can_undo())
-        draw_key(3,6); // Undo, between Del and Enter.
+    bool in_view=caret_in_view;
+    if (dirty || !page.current || page.caret_on!=show_caret) {
+        page.current=false;
+        page.ink_bounds.reserve(sheet.lines.size()*2);
+        dpi->setDrawBuffer(buffers[index]);
+        in_view=paint_worksheet(page,show_caret);
+        if (!page.initialized || page.keys!=keys.page()) keyboard();
+        else if (keys.page()==Keyboard::Page::numbers && page.undo_available!=editor.can_undo())
+            draw_key(3,6); // Undo, between Del and Enter.
+        ++paints;
+    }
     // draw_bitmap on an IDF-owned page writes back its cache and selects it
     // for the next display DMA frame. Rotation stays in M5GFX drawing code.
     const auto& cfg=dpi->config();
     auto error=esp_lcd_panel_draw_bitmap(dpi->dpiHandle(),0,0,cfg.panel_width,cfg.panel_height,buffers[index]);
     if (error!=ESP_OK) {
         page.initialized=false;
+        page.current=false;
         printf("ERROR DPI page submit %s\n",esp_err_to_name(error));
         return false;
     }
     page_ring.submit(index,epoch());
+    // Both blink phases belong to one scene. An edit or a slide invalidates the previous pair.
+    if (dirty) for (auto& old:pages) old.current=false;
+    page.current=true;
+    page.caret_on=show_caret;
+    submitted_caret_on=show_caret;
+    caret_in_view=in_view;
     page.initialized=true;
     page.keys=keys.page();
     page.undo_available=editor.can_undo();
@@ -225,18 +252,19 @@ bool touch_begin() {
     if (esp_lcd_dpi_panel_register_event_callbacks(dpi->dpiHandle(),&callbacks,nullptr)!=ESP_OK) return false;
     screen.setAutoDisplay(false);
     worksheet();
+    blink.restart(esp_timer_get_time());
     if (!present()) return false;
     printf("OpenPiCalc M2 display %dx%d\n",int(screen.width()),int(screen.height()));
     return true;
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=%d render_us=%lld\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=%d render_us=%lld caret=%s paints=%u\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
            editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,pan,
-           static_cast<long long>(last_render_us));
+           static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints);
 }
 static void poll_input() {
     int x=0,y=0;
@@ -284,7 +312,9 @@ static void poll_input() {
 }
 void touch_poll() {
     try {
+        bool was_held=held;
         poll_input();
+        if (held || was_held) blink.restart(esp_timer_get_time());
         present();
     } catch (const std::bad_alloc&) {
         screen.clearClipRect();

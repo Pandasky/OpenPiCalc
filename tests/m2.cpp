@@ -1,4 +1,5 @@
 #include "../ui/editor.hpp"
+#include "../ui/caret_blink.hpp"
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
 #include "../ports/tab5/main/display_pages.hpp"
@@ -548,10 +549,22 @@ int main() {
     draft_undo_checks();
     division_checks();
     backspace_checks();
+    CaretBlink blink;
+    const int64_t started=5000000000LL;
+    blink.restart(started);
+    check(blink.visible(started) && blink.visible(started+499999),"caret is immediately visible for half a second");
+    check(!blink.visible(started+500000) && !blink.visible(started+999999) && blink.visible(started+1000000),
+          "idle caret alternates hidden and visible every 500 ms");
+    blink.restart(started+650000);
+    check(blink.visible(started+650000) && blink.visible(started+1149999) && !blink.visible(started+1150000),
+          "editing during the dark phase restarts a full visible interval");
     openpicalc::DisplayPages ring;
     uint32_t epoch=UINT32_MAX-1;
     check(ring.writable(epoch)==1,"initial draw avoids active page zero");
+    check(ring.writable(epoch,2)==2 && ring.writable(epoch,0)==1,"prefer a matching cached blink page but never the active page");
     ring.submit(1,epoch);
+    check(ring.writable(epoch,2)==-1 && ring.writable(epoch+1,0)==2 && ring.writable(epoch+2,0)==0,
+          "cached blink pages respect DMA retirement across refresh counter wrap");
     check(ring.writable(epoch)==-1 && ring.writable(epoch+1)==2,"pending page and just retired page remain protected");
     ring.submit(2,epoch+1);
     check(ring.writable(0)==0,"retired page becomes writable after two refreshes across wrap");

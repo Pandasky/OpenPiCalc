@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import time
 
 import serial
@@ -11,6 +12,8 @@ parser.add_argument("port")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
+mode.add_argument("--caret-test", action="store_true",
+                  help="Observe four idle caret transitions with the insertion point in view")
 mode.add_argument("--editor-test", action="store_true",
                   help="Run the editing checks built into the connected firmware")
 mode.add_argument("--scroll-test", action="store_true",
@@ -25,6 +28,36 @@ device.port = args.port
 device.dtr = device.rts = False
 with device:
     device.reset_input_buffer()
+    if args.caret_test:
+        samples = []
+        deadline = time.monotonic() + 6
+        while len(samples) < 5 and time.monotonic() < deadline:
+            device.write(b":ui\n")
+            line = device.readline().decode(errors="replace").strip()
+            if line.startswith("M2 "):
+                status = re.search(r"\bframes=(\d+) .*\bcaret=(on|off|hidden) paints=(\d+)$", line)
+                if not status:
+                    raise SystemExit("Firmware does not report caret and paint counters")
+                frame, phase, paints = status.groups()
+                if phase == "hidden":
+                    raise SystemExit("Bring the draft caret into view before testing")
+                if not samples or phase != samples[-1][1]:
+                    samples.append((time.monotonic(), phase, int(frame), int(paints)))
+                    print(f"caret={phase} frame={frame} paints={paints}", flush=True)
+            time.sleep(0.10)
+        if len(samples) != 5:
+            raise SystemExit("Did not observe four idle caret transitions")
+        for i in range(1, len(samples)):
+            now, _, frame, paints = samples[i]
+            last, _, previous_frame, previous_paints = samples[i-1]
+            if frame != previous_frame + 1:
+                raise SystemExit("Extra frame during blink test. Leave the screen untouched")
+            if i >= 2 and not 0.25 <= now-last <= 0.80:
+                raise SystemExit("Unexpected caret interval")
+            if i >= 3 and paints != previous_paints:
+                raise SystemExit("Idle blink repainted a prepared worksheet")
+        print("PASS 4 idle caret transitions and reuse of both prepared pages")
+        raise SystemExit(0)
     if args.memory_report:
         stages = [("empty", 0), ("full", 32), ("scroll", 32), ("edited", 32), ("cleared", 0)]
         samples = []

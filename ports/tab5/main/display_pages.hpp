@@ -8,13 +8,17 @@ namespace openpicalc {
 // retired page, including when submission races a callback on another core.
 class DisplayPages {
 public:
-    int writable(uint32_t epoch) const {
+    int writable(uint32_t epoch,int preferred=-1) const {
         if (started && epoch==submitted_at) return -1;
+        int fallback=-1;
         for (int offset=1; offset<3; ++offset) {
             const int page=(submitted+offset)%3;
-            if (!retired[page] || epoch-retired_at[page]>=2) return page;
+            if (!retired[page] || epoch-retired_at[page]>=2) {
+                if (preferred<0 || page==preferred) return page;
+                if (fallback<0) fallback=page;
+            }
         }
-        return -1;
+        return fallback;
     }
     void submit(int page,uint32_t epoch_after_request) {
         retired[submitted]=true;
