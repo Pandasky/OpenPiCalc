@@ -45,7 +45,7 @@ bool retained=false, dirty=true;
 unsigned frames=0;
 int64_t last_render_us=0;
 int press_x=0, press_y=0, previous_x=0, previous_y=0;
-enum class Drag { none, vertical, horizontal };
+enum class Drag { none, vertical, history_horizontal, draft_horizontal };
 Drag drag=Drag::none;
 Keyboard keys;
 bool held=false;
@@ -106,7 +106,7 @@ void paint_worksheet(PageState& page) {
     screen.clearClipRect();
 }
 void worksheet(int requested_scroll=0,int requested_pan=0) {
-    sheet=compose(editor,screen.width(),tabs_top(),requested_scroll,requested_pan);
+    sheet=compose(editor,screen.width(),tabs_top(),requested_scroll,requested_pan,sheet.draft_pan);
     retained=false;
     pan=std::clamp(requested_pan,0,sheet.pan_limit);
     scroll=sheet.scroll;
@@ -115,16 +115,23 @@ void worksheet(int requested_scroll=0,int requested_pan=0) {
 void slide(int dx,int dy) {
     if (drag==Drag::vertical && dy) {
         if (!retained) {
+            int draft_pan=sheet.draft_pan;
             sheet=vertical_sheet(editor,screen.width(),tabs_top(),pan);
+            sheet.set_draft_pan(draft_pan);
             retained=true;
         }
         int next=std::clamp(scroll+dy,0,sheet.scroll_limit);
         dirty |= next!=scroll;
         scroll=next;
-    } else if (drag==Drag::horizontal && dx) {
-        if (retained) worksheet(scroll,pan);
+    } else if (drag==Drag::draft_horizontal && dx) {
+        dirty |= sheet.set_draft_pan(sheet.draft_pan-dx);
+    } else if (drag==Drag::history_horizontal && dx) {
         int next=std::clamp(pan-dx,0,sheet.pan_limit);
-        if (pan!=next) worksheet(scroll,next);
+        if (pan!=next) {
+            int draft_pan=sheet.draft_pan;
+            worksheet(scroll,next);
+            sheet.set_draft_pan(draft_pan);
+        }
     }
 }
 void draw_key(int row,int col) {
@@ -245,8 +252,13 @@ static void poll_input() {
     if (press_y<tabs_top()) {
         if (down && !pressed) {
             int dx=x-press_x, dy=y-press_y;
-            if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8)
-                drag=std::abs(dx)>std::abs(dy) ? Drag::horizontal : Drag::vertical;
+            if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8) {
+                drag=Drag::vertical;
+                if (std::abs(dx)>std::abs(dy)) {
+                    auto origin=sheet.row_at(press_y-(retained ? scroll : 0));
+                    drag=origin && origin->kind==RowKind::draft ? Drag::draft_horizontal : Drag::history_horizontal;
+                }
+            }
             if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
                 slide(x-previous_x,y-previous_y);
                 previous_x=x;
@@ -376,6 +388,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("M2EDIT fraction=4/115");
+        if (auto issue=openpicalc::diagnostics::check_long_draft(screen.width(),tabs_top())) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("DRAFTPAN result=1");
         puts("M2EDIT PASS");
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());

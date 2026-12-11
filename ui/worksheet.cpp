@@ -16,7 +16,7 @@ Layout plain(const std::string& text, int size, int pan, int width) {
     return line;
 }
 }
-static Worksheet compose_rows(const Editor& editor, int width, int height, int scroll, int pan, bool retain) {
+static Worksheet compose_rows(const Editor& editor, int width, int height, int scroll, int pan, int previous_draft_pan, bool retain) {
     Worksheet sheet;
     const int margin = 24;
     const int available = std::max(1,width-2*margin);
@@ -32,7 +32,10 @@ static Worksheet compose_rows(const Editor& editor, int width, int height, int s
         int overflow = std::max(0,math.width-available);
         if (kind==RowKind::draft) {
             const auto caret = math.caret(editor.cursor);
-            x -= std::max(0,caret.x-available+4);
+            sheet.draft_pan_limit=overflow ? overflow+4 : 0;
+            const int min_pan=std::max(0,caret.x-std::max(1,available-4));
+            sheet.draft_pan=std::min(sheet.draft_pan_limit,std::clamp(previous_draft_pan,min_pan,caret.x));
+            x-=sheet.draft_pan;
             if (axis+caret.y-caret.height/2 < 0 && !sheet.scroll) {
                 int adjustment = -(axis+caret.y-caret.height/2);
                 axis += adjustment;
@@ -77,25 +80,41 @@ static Worksheet compose_rows(const Editor& editor, int width, int height, int s
             sheet.pan_limit=std::max(sheet.pan_limit,line.math.width-available);
     return sheet;
 }
-Worksheet compose(const Editor& editor,int width,int height,int scroll,int pan) {
-    return compose_rows(editor,width,height,scroll,pan,false);
+Worksheet compose(const Editor& editor,int width,int height,int scroll,int pan,int draft_pan) {
+    return compose_rows(editor,width,height,scroll,pan,draft_pan,false);
 }
 Worksheet vertical_sheet(const Editor& editor,int width,int height,int pan) {
-    return compose_rows(editor,width,height,0,pan,true);
+    return compose_rows(editor,width,height,0,pan,0,true);
 }
-bool Worksheet::tap(Editor& editor,int x,int y) const {
-    for (const auto& line : lines) {
-        if (y<line.top || y>=line.bottom) continue;
-        if (line.kind==RowKind::message) return false;
-        if (line.kind==RowKind::draft)
-            editor.cursor=line.math.hit(x-line.x,y-line.axis);
-        else {
-            constexpr int touch_padding=16;
-            if (x<line.x-touch_padding || x>=line.x+line.math.width+touch_padding) return false;
-            editor.recall(line.index,line.kind==RowKind::answer);
+const SheetLine* Worksheet::row_at(int y) const {
+    for (const auto& line:lines)
+        if (line.top<=y && y<line.bottom) return &line;
+    return nullptr;
+}
+
+bool Worksheet::set_draft_pan(int offset) {
+    const int next=std::clamp(offset,0,draft_pan_limit);
+    if (next==draft_pan) return false;
+    for (auto& line:lines) {
+        if (line.kind==RowKind::draft) {
+            line.x+=draft_pan-next;
+            break;
         }
-        return true;
     }
-    return false;
+    draft_pan=next;
+    return true;
+}
+
+bool Worksheet::tap(Editor& editor,int x,int y) const {
+    const auto* line=row_at(y);
+    if (!line || line->kind==RowKind::message) return false;
+    if (line->kind==RowKind::draft)
+        editor.cursor=line->math.hit(x-line->x,y-line->axis);
+    else {
+        constexpr int touch_padding=16;
+        if (x<line->x-touch_padding || x>=line->x+line->math.width+touch_padding) return false;
+        editor.recall(line->index,line->kind==RowKind::answer);
+    }
+    return true;
 }
 }

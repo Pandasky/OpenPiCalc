@@ -36,6 +36,27 @@ inline const char* check_expand_recall(int width,int height) {
     return nullptr;
 }
 
+inline const char* check_long_draft(int width,int height) {
+    ui::Editor editor;
+    for (auto key:{"1","0","Power","6","0","Enter"}) editor.press(key);
+    if (editor.error || editor.result!="1"+std::string(60,'0')) return "exact long integer";
+    editor.recall(0,true);
+    editor.press("+");
+    editor.press("1");
+    auto sheet=ui::compose(editor,width,height);
+    auto draft=std::find_if(sheet.lines.begin(),sheet.lines.end(),[](const auto& line) {
+        return line.kind==ui::RowKind::draft;
+    });
+    if (draft==sheet.lines.end() || draft->x>=0) return "draft did not overflow";
+    const int cursor=editor.cursor;
+    if (!sheet.set_draft_pan(0) || editor.cursor!=cursor || draft->x<0)
+        return "pan to leading digit without moving caret";
+    if (!sheet.tap(editor,draft->x,draft->axis) || editor.cursor!=0) return "tap before leading digit";
+    for (auto key:{"0","*","Enter"}) editor.press(key);
+    if (editor.error || editor.result!="1") return "evaluate corrected long draft";
+    return nullptr;
+}
+
 inline const char* check_fraction_undo() {
     ui::Editor editor;
     ui::Keyboard keys;

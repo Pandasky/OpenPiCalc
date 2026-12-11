@@ -12,7 +12,7 @@ mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
 mode.add_argument("--editor-test", action="store_true",
-                  help="Check catalog expansion, history touch targets and Undo on the device")
+                  help="Run the editing checks built into the connected firmware")
 mode.add_argument("--scroll-test", action="store_true",
                   help="Benchmark 48 page submissions on the device with temporary example rows")
 mode.add_argument("--memory-report", type=Path, metavar="FILE",
