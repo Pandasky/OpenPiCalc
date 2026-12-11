@@ -22,43 +22,54 @@ int matching_paren(const std::string& text,int pos) {
     return -1;
 }
 
-// Return the start of a complete Frac template ending immediately before end.
-int fraction_start(const std::string& text,int end,const std::vector<int>& bars) {
-    if (!end || text[end-1]!=')') return -1;
-    int denominator=matching_paren(text,end-1);
-    if (denominator<3 || text.compare(denominator-2,3,")/(")!=0) return -1;
-    if (std::find(bars.begin(),bars.end(),denominator-1)==bars.end()) return -1;
-    return matching_paren(text,denominator-2);
+// Return the opening parenthesis only for the first comma of diff(expr,var).
+int derivative_separator(const std::string& text,int comma) {
+    for (int i=comma-1;i>=0;--i) {
+        if (text[i]=='(') return function_before(text,i)=="diff" ? i : -1;
+        if (text[i]==',') return -1;
+        if (text[i]==')') {
+            i=matching_paren(text,i);
+            if (i<0) return -1;
+        }
+    }
+    return -1;
 }
 
-// Handle the hidden delimiters of ^(...) and (...)/(...), including when a
-// fraction follows another operator on the same line. Only examine the group
-// immediately left of the caret, so a nested edit cannot consume its parent.
+// Only the field immediately left of the caret may be erased or re-entered.
 bool backspace_template(std::string& text,int& cursor,const std::vector<int>& bars) {
     int edge=cursor-1;
+    if (text[edge]==',') {
+        int open=derivative_separator(text,edge);
+        if (open<0) return false;
+        if (text.compare(open,3,"(,)")!=0) { cursor=edge; return true; }
+        edge=open;
+    }
     if (text[edge]!='(' && text[edge]!=')') return false;
     int other=matching_paren(text,edge);
     if (other<0) return false;
     int open=std::min(edge,other), close=std::max(edge,other);
     int start=open, end=close, previous=open;
     bool empty=false;
-    if (open>0 && text[open-1]=='^') {
-        start=previous=open-1;
-        empty=close==open+1;
-    } else {
-        int slash=close+1;
-        if (open>=2 && text.compare(open-2,3,")/(")==0) {
-            slash=open-1;
-            previous=open-2; // end of numerator content
-            start=matching_paren(text,previous);
-        } else if (text.compare(close,3,")/(")==0) {
-            end=matching_paren(text,close+2);
+    bool fraction_field=false;
+    for (const auto& span:fraction_spans(text,bars)) {
+        if (open!=span.begin && open!=span.bar+1) continue;
+        start=span.begin;
+        end=span.end-1;
+        previous=open==span.begin ? start : span.bar-1;
+        empty=end-start==4; // ()/()
+        fraction_field=true;
+        break;
+    }
+    if (!fraction_field) {
+        if (open>0 && text[open-1]=='^') {
+            start=previous=open-1;
+            empty=close==open+1;
+        } else if (auto name=function_before(text,open); !name.empty()) {
+            start=previous=open-int(name.size());
+            empty=close==open+1 || (name=="diff" && text.compare(open,3,"(,)")==0);
+        } else if (close==open+1) {
+            empty=true;
         } else return false;
-        if (start<0 || end<0 || std::find(bars.begin(),bars.end(),slash)==bars.end()) return false;
-        // A function call or exponent before a slash owns its parentheses.
-        if (start>0 && (std::isalpha(static_cast<unsigned char>(text[start-1])) ||
-                        text[start-1]=='^')) return false;
-        empty=end-start==4;
     }
     if (edge==close) cursor=close; // re-enter the field from the right
     else if (empty) {
@@ -68,6 +79,36 @@ bool backspace_template(std::string& text,int& cursor,const std::vector<int>& ba
     return true;
 }
 }
+std::string_view function_before(const std::string& text,int open) {
+    int i=open;
+    while (i>0 && (std::isalnum(static_cast<unsigned char>(text[i-1])) || text[i-1]=='_')) --i;
+    auto name=std::string_view(text).substr(i,open-i);
+    for (auto known:{"sqrt","factor","sin","cos","diff"}) if (name==known) return name;
+    return {};
+}
+
+std::vector<FractionSpan> fraction_spans(const std::string& text,const std::vector<int>& bars) {
+    std::vector<FractionSpan> spans;
+    for (int bar:bars) {
+        if (bar<1 || bar+1>=int(text.size()) || text.compare(bar-1,3,")/(")!=0) continue;
+        int begin=matching_paren(text,bar-1), close=matching_paren(text,bar+1);
+        if (begin>=0 && close>=0) spans.push_back({begin,bar,close+1});
+    }
+    return spans;
+}
+
+static std::string evaluation_text(const std::string& input,const std::vector<int>& bars) {
+    if (bars.empty()) return input;
+    std::vector<int> opens(input.size()+1), closes(input.size()+1);
+    for (auto f:fraction_spans(input,bars)) { ++opens[f.begin]; ++closes[f.end]; }
+    std::string text;
+    for (size_t i=0;i<=input.size();++i) {
+        text.append(closes[i],')'); text.append(opens[i],'(');
+        if (i<input.size()) text+=input[i];
+    }
+    return text;
+}
+
 Layout Editor::draft_layout() const {
     return layout(input,false,32,&fraction_bars);
 }
@@ -78,7 +119,10 @@ void Editor::recall(size_t index, bool answer) {
     std::string copy=answer ? item.answer : item.input;
     std::vector<int> bars=answer ? std::vector<int>{} : item.fraction_bars;
     if (copy.size()<=limit) restore_fractions(copy,bars);
-    bool single_fraction=fraction_start(copy,int(copy.size()),bars)==0;
+    const auto spans=fraction_spans(copy,bars);
+    bool single_fraction=std::any_of(spans.begin(),spans.end(),[&](const FractionSpan& span) {
+        return span.begin==0 && span.end==int(copy.size());
+    });
     if (!input.empty() || (answer && !single_fraction)) {
         auto wrapped=operand(copy);
         if (wrapped!=copy) for (int& bar:bars) ++bar;
@@ -97,24 +141,38 @@ void Editor::recall(size_t index, bool answer) {
     result.clear();
     error = false;
 }
+static const char* focus_missing_field(Editor& editor) {
+    auto blank=editor.input.find("()");
+    int first=blank==std::string::npos ? int(editor.input.size())+1 : int(blank+1);
+    const char* message=blank==std::string::npos ? nullptr : "Fill the empty slot";
+    for (const auto& field:editor.draft_layout().fields) {
+        if (field.begin==field.end && field.begin<=first) {
+            first=field.begin;
+            message=field.missing;
+        }
+    }
+    if (message) editor.cursor=first;
+    return message;
+}
+
 void Editor::press(const std::string& key) {
     if (key == "Enter") {
         if (input.empty()) return;
-        if (input.find("()") != std::string::npos) {
-            result = "Fill the empty slot";
-            error = true;
-        } else {
-            auto value = Session::current().evaluate(input);
-            result = value.text;
-            error = !value.ok;
-            if (value.ok) {
-                history.push_back({input, result, fraction_bars});
-                if (history.size() > history_limit) history.pop_front();
-                fraction_bars.clear();
-                input.clear();
-                cursor = 0;
-                latest_large = true;
-            }
+        if (const char* missing=focus_missing_field(*this)) {
+            result=missing;
+            error=true;
+            return;
+        }
+        auto value = Session::current().evaluate(evaluation_text(input,fraction_bars));
+        result = value.text;
+        error = !value.ok;
+        if (value.ok) {
+            history.push_back({input, result, fraction_bars});
+            if (history.size() > history_limit) history.pop_front();
+            fraction_bars.clear();
+            input.clear();
+            cursor = 0;
+            latest_large = true;
         }
         return;
     }
@@ -133,33 +191,28 @@ void Editor::press(const std::string& key) {
             fraction_bars.erase(std::remove_if(fraction_bars.begin(),fraction_bars.end(),erased),fraction_bars.end());
             for (int& bar:fraction_bars) if (bar>=cursor) bar-=removed;
         }
-    } else if (key == ")" && cursor < int(input.size()) && input[cursor] == ')') {
+    } else if (cursor<int(input.size()) &&
+               ((key==")" && input[cursor]==')') ||
+                (key=="," && input[cursor]==',' && derivative_separator(input,cursor)>=0))) {
         ++cursor;
         return;
     } else {
         std::string insert = key;
         int back = 0;
-        if (key == "(") { insert = "()"; back = 1; }
+        if (key=="diff" || (key=="(" && function_before(input,cursor)=="diff")) {
+            insert=key=="diff" ? "diff(,)" : "(,)"; back=2;
+        }
+        else if (key == "(") { insert = "()"; back = 1; }
         else if (key == "Frac") { insert = "()/()"; back = 4; }
         else if (key == "Power") { insert = "^()"; back = 1; }
-        else if (key == "sqrt" || key == "factor" || key == "sin" || key == "cos" || key == "diff") {
+        else if (key == "sqrt" || key == "factor" || key == "sin" || key == "cos") {
             insert += "()";
             back = 1;
         }
         if (input.empty() && latest_large && !error && !result.empty() &&
             (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power"))
             insert = operand(history.back().answer) + insert;
-        // A stacked fraction is one base on screen. Group it for Giac only
-        // when a power is actually attached to its right edge.
-        int base=(key=="Power" || key=="^") ? fraction_start(input,cursor,fraction_bars) : -1;
-        size_t extra=base>=0 ? 2 : 0;
-        if (input.size() + insert.size() + extra > limit) { result = "Input limit: 128 characters"; error = true; return; }
-        if (base>=0) {
-            input.insert(base,1,'(');
-            for (int& bar:fraction_bars) if (bar>=base) ++bar;
-            ++cursor;
-            insert.insert(0,1,')');
-        }
+        if (input.size() + insert.size() > limit) { result = "Input limit: 128 characters"; error = true; return; }
         for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(insert.size());
         if (key=="Frac") fraction_bars.push_back(cursor+2);
         input.insert(cursor, insert);

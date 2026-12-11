@@ -27,6 +27,18 @@
 
 用 `Frac` 在 Tab5 上编辑分式时，每次点 `Del` 都按当前光标位置处理。输入 `9/4` 后，光标留在分母末尾。点一次删除 4，立即填 5 并按 Enter 可得到 `9/5`。若分母留空，再点一次会回到分子 9 末尾。继续退格先删除 9，再移除整个空分式。误点 `Frac` 后可以按一次 `Del` 撤掉。指数同理，在 `3²` 的指数末尾退格，先删除 2，再撤掉空指数并保留 3。两次点按之间的间隔不限。
 
+### 混合除法与函数参数
+
+| Tab5 草稿中的操作 | 屏幕反馈与结果 |
+|---|---|
+| 逐键输入 2、/、3、/、4，按 Enter | 草稿横排为 `2/3/4`，精确结果为 1/6 |
+| 输入 2、/、Frac、3、Next、4，按 Enter，再点历史原式并按 Enter | 草稿在横排的 `2/` 后显示整个上下分式。历史中 3/4 整体位于外层分母，两次求值都是 8/3 |
+| 点 sqrt、4、Del、Del | 第一次留下空根号，第二次撤掉根号。若根号写在分母内，光标留在分母 |
+| 点 Funcs → diff，填 `x*sin(x)`，点第二格填 `x`，再按 Enter | 插入时光标在第一格。两格均可点选或用 Next 切换，求值得到 `sin(x)+x*cos(x)`。逐字输入同一函数也能编辑这两个参数 |
+| 点 Funcs → diff，第一格填 `x^2`，直接按 Enter | 提示 `Fill the variable`，光标移至变量格。直接输入 `x` 再按 Enter 得到 `2*x`。第一次按 Enter 时草稿和历史都保留 |
+
+空分子、分母、指数、根号和函数参数各有对应提示。有多个空位时先定位最靠前的一个。在嵌套函数内按 Next 先离开内层，回到外层参数；再按 Next 进入外层的下一格。Giac 返回 `undef` 时保留原草稿和光标，供手动修正。
+
 编辑器和排版在 `ui/`，串口与触屏在同一个任务中依次调用 `core/session.hpp`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
 
 首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)
