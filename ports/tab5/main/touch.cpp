@@ -3,6 +3,8 @@
 #include "keyboard.hpp"
 #include "worksheet.hpp"
 #include "display_pages.hpp"
+#include "memory_workload.hpp"
+#include "esp_heap_caps.h"
 #include <M5GFX.h>
 #include <lgfx/v1/platforms/esp32p4/Panel_DSI.hpp>
 #include "esp_lcd_panel_ops.h"
@@ -13,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <stdexcept>
 
 namespace {
 using namespace openpicalc::ui;
@@ -310,4 +313,80 @@ void touch_scroll_test(bool ready) {
     if (count!=51) { printf("ERROR scroll benchmark completed %d/51\n",count); return; }
     printf("SCROLL frames=48 elapsed_us=%lld mean_render_us=%lld max_render_us=%lld\n",
            (long long)elapsed,(long long)(sum/48),(long long)peak);
+}
+
+namespace {
+void submit_test_frame() {
+    const int64_t deadline=esp_timer_get_time()+1000000;
+    while (!present()) {
+        if (esp_timer_get_time()>=deadline) throw std::runtime_error("display submit timed out");
+        vTaskDelay(1);
+    }
+}
+void redraw_test_draft() {
+    worksheet();
+    submit_test_frame();
+}
+
+template<class Operation>
+bool measure_ui_stage(const char* name,Operation operation) {
+    if (heap_caps_monitor_local_minimum_free_size_start()!=ESP_OK)
+        throw std::runtime_error("heap monitor unavailable");
+    struct Monitor {
+        ~Monitor() { heap_caps_monitor_local_minimum_free_size_stop(); }
+    } monitor;
+
+    if (!operation()) {
+        printf("ERROR M2MEM stage=%s\n",name);
+        return false;
+    }
+    multi_heap_info_t internal{}, external{};
+    heap_caps_get_info(&internal,MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    heap_caps_get_info(&external,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    printf("M2MEM stage=%s history=%u internal_free=%u internal_largest=%u internal_low=%u "
+           "psram_free=%u psram_largest=%u psram_low=%u\n",
+           name,unsigned(editor.history.size()),unsigned(internal.total_free_bytes),
+           unsigned(internal.largest_free_block),unsigned(internal.minimum_free_bytes),
+           unsigned(external.total_free_bytes),unsigned(external.largest_free_block),
+           unsigned(external.minimum_free_bytes));
+    return true;
+}
+}
+
+void touch_memory_test(bool ready) {
+    if (!ready) { puts("ERROR M2 display unavailable"); return; }
+    if (held || !editor.history.empty() || !editor.input.empty()) {
+        puts("ERROR M2MEM requires empty worksheet and no active touch");
+        return;
+    }
+    const auto saved_drag=drag;
+    bool ok=false;
+    try {
+        ok=measure_ui_stage("empty",[] { return true; }) &&
+           measure_ui_stage("full",[] { return openpicalc::diagnostics::fill_history(editor,redraw_test_draft); }) &&
+           measure_ui_stage("scroll",[] {
+               drag=Drag::vertical;
+               slide(0,screen.height());
+               if (!retained || scroll<=0) return false;
+               submit_test_frame();
+               slide(0,-scroll);
+               submit_test_frame();
+               return retained && scroll==0;
+           }) &&
+           measure_ui_stage("edited",[] { return openpicalc::diagnostics::correct_fraction(editor,redraw_test_draft); });
+    } catch (const std::exception& e) {
+        printf("ERROR M2MEM %s\n",e.what());
+    }
+    drag=saved_drag;
+    // Only test-generated UI rows exist here. Giac keeps its own session history.
+    editor.history.clear();
+    editor.press("Clear");
+    editor.latest_large=false;
+    try {
+        if (measure_ui_stage("cleared",[] { redraw_test_draft(); return true; }) && ok)
+            puts("M2MEM PASS");
+    } catch (const std::exception& e) {
+        dirty=true;
+        printf("ERROR M2MEM cleanup %s\n",e.what());
+    }
 }
