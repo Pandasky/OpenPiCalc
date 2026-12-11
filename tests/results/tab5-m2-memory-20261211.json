@@ -1,0 +1,190 @@
+{
+  "date": "2026-12-11",
+  "device": "M5Stack Tab5",
+  "chip": "ESP32-P4 v1.3",
+  "port": "COM7",
+  "firmware_commit": "b9fc911772d10817c96056e1badb76dbab1d9f63",
+  "image_sha256": "206b6df6250ca18e3093b33c407973f9eb1e60408de13bc1b79a490017fb5355",
+  "app_offset": "0x10000",
+  "image_bytes": 10601616,
+  "units": "bytes",
+  "same_boot": true,
+  "ui_before": "M2 1280x720 touch=attached taps=0 page=[123  + -] input=[] result=[] history=0 latest=compact pages=3 refresh=449 frames=1 scroll=0 pan=0 render_us=71785",
+  "runs": [
+    {
+      "run": "cold",
+      "samples": [
+        {
+          "stage": "empty",
+          "history": 0,
+          "internal_free": 487999,
+          "internal_largest": 385024,
+          "internal_low": 487999,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "full",
+          "history": 32,
+          "internal_free": 474891,
+          "internal_largest": 385024,
+          "internal_low": 463547,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "scroll",
+          "history": 32,
+          "internal_free": 416563,
+          "internal_largest": 335872,
+          "internal_low": 413803,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "edited",
+          "history": 32,
+          "internal_free": 470291,
+          "internal_largest": 368640,
+          "internal_low": 412579,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "cleared",
+          "history": 0,
+          "internal_free": 473935,
+          "internal_largest": 368640,
+          "internal_low": 472251,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        }
+      ]
+    },
+    {
+      "run": "warm1",
+      "samples": [
+        {
+          "stage": "empty",
+          "history": 0,
+          "internal_free": 473935,
+          "internal_largest": 368640,
+          "internal_low": 473935,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "full",
+          "history": 32,
+          "internal_free": 462275,
+          "internal_largest": 368640,
+          "internal_low": 452123,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "scroll",
+          "history": 32,
+          "internal_free": 405827,
+          "internal_largest": 319488,
+          "internal_low": 401211,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "edited",
+          "history": 32,
+          "internal_free": 460095,
+          "internal_largest": 352256,
+          "internal_low": 402031,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "cleared",
+          "history": 0,
+          "internal_free": 463719,
+          "internal_largest": 352256,
+          "internal_low": 461995,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        }
+      ]
+    },
+    {
+      "run": "warm2",
+      "samples": [
+        {
+          "stage": "empty",
+          "history": 0,
+          "internal_free": 463719,
+          "internal_largest": 352256,
+          "internal_low": 463719,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "full",
+          "history": 32,
+          "internal_free": 453219,
+          "internal_largest": 352256,
+          "internal_low": 442555,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "scroll",
+          "history": 32,
+          "internal_free": 398679,
+          "internal_largest": 311296,
+          "internal_low": 392323,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "edited",
+          "history": 32,
+          "internal_free": 452951,
+          "internal_largest": 352256,
+          "internal_low": 395051,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        },
+        {
+          "stage": "cleared",
+          "history": 0,
+          "internal_free": 456591,
+          "internal_largest": 352256,
+          "internal_low": 454899,
+          "psram_free": 24751336,
+          "psram_largest": 24641536,
+          "psram_low": 24751336
+        }
+      ]
+    }
+  ],
+  "post_test_m1": [
+    "1/3 + 1/6 -> 1/2",
+    "factor(x^2-1) -> (x-1)*(x+1)",
+    "diff(x*sin(x),x) -> sin(x)+x*cos(x)",
+    "factor(x^2-4) -> (x-2)*(x+2)",
+    "1+*2 -> ERROR undef",
+    "1/3 + 1/6 -> 1/2",
+    "PASS 6/6 (COM7, one device session)"
+  ],
+  "ui_after": "M2 1280x720 touch=attached taps=0 page=[123  + -] input=[] result=[] history=0 latest=compact pages=3 refresh=2736 frames=790 scroll=0 pan=0 render_us=2312"
+}
