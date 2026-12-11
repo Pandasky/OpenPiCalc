@@ -235,7 +235,7 @@ struct Typesetter {
 void restore_fractions(std::string& text,std::vector<int>& bars) {
     if (text.find('/')==std::string::npos) return;
     // Other Giac syntax (strings, lists, assignments, etc.) must round trip verbatim.
-    if (text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-*/^()=,")!=std::string::npos) return;
+    if (!uses_math_characters(text)) return;
     Typesetter t{text,false,&bars,true};
     t.parse(0,int(text.size()),32);
     std::vector<int> opens(text.size()+1), closes(text.size()+1);

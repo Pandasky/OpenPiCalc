@@ -39,6 +39,24 @@ int derivative_separator(const std::string& text,int comma) {
     return -1;
 }
 
+bool empty_function_argument(const std::string& text,int cursor) {
+    if (cursor<=0 || cursor>=int(text.size())) return false;
+    if (text[cursor]!=')' && text[cursor]!=',') return false;
+    if (text[cursor-1]=='(') return !function_before(text,cursor-1).empty();
+    return text[cursor-1]==',' && derivative_separator(text,cursor-1)>=0;
+}
+
+bool single_math_argument(const std::string& text) {
+    if (!uses_math_characters(text)) return false;
+    for (int i=0;i<int(text.size());++i) {
+        if (text[i]=='(') {
+            i=matching_paren(text,i);
+            if (i<0) return false;
+        } else if (text[i]==',' || text[i]==')') return false;
+    }
+    return true;
+}
+
 // Only the field immediately left of the caret may be erased or re-entered.
 bool backspace_template(std::string& text,int& cursor,const std::vector<int>& bars) {
     int edge=cursor-1;
@@ -157,7 +175,7 @@ void Editor::recall(size_t index, bool answer) {
     std::string copy=answer ? item.answer : item.input;
     std::vector<int> bars=answer ? std::vector<int>{} : item.fraction_bars;
     if (copy.size()<=limit) restore_fractions(copy,bars);
-    if (!input.empty()) {
+    if (!input.empty() && !(empty_function_argument(input,cursor) && single_math_argument(copy))) {
         auto wrapped=operand(copy);
         if (wrapped!=copy) for (int& bar:bars) ++bar;
         copy=std::move(wrapped);
