@@ -119,6 +119,33 @@ std::string letters(const Layout& math) {
     return visible;
 }
 
+void product_recall_checks() {
+    Editor ed;
+    type(ed,"diff(x^2,x)");
+    ed.press("Enter");
+    check(ed.result=="2*x","source derivative produces a product answer");
+    auto sheet=compose(ed,1280,300);
+    const auto& answer=row(sheet,RowKind::answer);
+    sheet.tap(ed,answer.x+2,answer.axis);
+    check(ed.input=="2*x" && letters(ed.draft_layout())=="2*x" && ed.cursor==3,
+          "tap product answer into a blank draft without extra parentheses");
+    Editor power=ed;
+    power.press("Power"); power.press("2"); power.press("Enter");
+    check(power.result=="2*x^2","power applies to x at the end of the copied product");
+    Editor whole;
+    type(whole,"diff(x^2,x)"); whole.press("Enter");
+    whole.press("Power"); whole.press("2"); whole.press("Enter");
+    check(whole.result=="(2*x)^2","power without recall applies to the entire previous product");
+    ed.press("Del"); ed.press("4"); ed.press("Enter");
+    check(ed.result=="8" && ed.history.front().answer=="2*x","edit the recalled copy without changing history");
+    type(ed,"1/"); ed.recall(0,true);
+    check(ed.input=="1/(2*x)","insert a product as one divisor");
+    ed.press("Enter"); check(ed.result=="1/(2*x)","Giac keeps the entire recalled divisor");
+    ed.press("Clear"); type(ed,"subst(1/"); ed.recall(0,true);
+    type(ed,",x,3)"); ed.press("Enter");
+    check(ed.result=="1/6","evaluate using the entire recalled divisor");
+}
+
 void division_checks() {
     Editor ed;
     type(ed,"9/5");
@@ -348,6 +375,7 @@ int main() {
     function_field_checks();
     missing_field_checks();
     draft_space_checks();
+    product_recall_checks();
     division_checks();
     backspace_checks();
     openpicalc::DisplayPages ring;
