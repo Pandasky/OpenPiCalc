@@ -1,10 +1,15 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <deque>
 
 namespace openpicalc::ui {
+
+struct FractionSpan { int begin,bar,end; };
+std::vector<FractionSpan> fraction_spans(const std::string& text,const std::vector<int>& bars);
+std::string_view function_before(const std::string& text,int open);
 
 struct Layout;
 struct Calculation { std::string input, answer; std::vector<int> fraction_bars; };
@@ -34,6 +39,7 @@ struct Stop { int offset, x, y, height; bool tappable; };
 struct Field {
     int begin, end, before, after, next;
     int x, axis, width, above, below;
+    const char* missing;
 };
 struct Layout {
     std::vector<Mark> marks;
@@ -51,5 +57,5 @@ void restore_fractions(std::string& text,std::vector<int>& bars);
 
 // Coordinates are relative to the left edge and the expression's math axis.
 Layout layout(const std::string& text, bool result = false, int font_px = 32,
-              const std::vector<int>* fraction_bars = nullptr);
+              const std::vector<int>* fraction_bars = nullptr,bool stack_linear = false);
 }

@@ -27,6 +27,20 @@
 
 TI‑Nspire CX II CAS 可用 Ctrl + ÷ 建立分式，填完分子后按 Tab 到分母。退格的对照步骤是输入 9、Tab、4，在 4 后按 Del，再在空分母按 Del。手册说明 Del 删除光标前一个字符；第二次按键后的光标位置和横线状态仍待 TI 真机验证。[TI 分式示例](https://education.ti.com/en/customer-support/knowledge-base/ti-nspire-family/product-usage/34232) · [TI 手持机按键](https://education.ti.com/html/eguides/nspire/EG_Nspire/EN/content/m_hh_gs/gsc_cx_hh_keys.HTML)
 
+### 混合除法与函数参数
+
+| Tab5 草稿中的操作 | 屏幕反馈与结果 |
+|---|---|
+| 逐键输入 2、/、3、/、4，按 Enter | 草稿横排为 `2/3/4`，精确结果为 1/6 |
+| 输入 2、/、Frac、3、Next、4，按 Enter，再点历史原式并按 Enter | 草稿在横排的 `2/` 后显示整个上下分式。历史中 3/4 整体位于外层分母，两次求值都是 8/3 |
+| 点 sqrt、4、Del、Del | 第一次留下空根号，第二次撤掉根号。若根号写在分母内，光标留在分母 |
+| 点 Funcs → diff，填 `x*sin(x)`，点第二格填 `x`，再按 Enter | 插入时光标在第一格。两格均可点选或用 Next 切换，求值得到 `sin(x)+x*cos(x)`。逐字输入同一函数也能编辑这两个参数 |
+| 点 Funcs → diff，第一格填 `x^2`，直接按 Enter | 提示 `Fill the variable`，光标移至变量格。直接输入 `x` 再按 Enter 得到 `2*x`。第一次按 Enter 时草稿和历史都保留 |
+
+空分子、分母、指数、根号和函数参数各有对应提示。有多个空位时先定位最靠前的一个。在嵌套函数内按 Next 先离开内层，回到外层参数；再按 Next 进入外层的下一格。Giac 返回 `undef` 时保留原草稿和光标，供手动修正。
+
+TI‑Nspire CX II CAS 的对应操作可以用同一道题比较。在空计算行输入 2、÷、Ctrl + ÷、3、Tab、4、Enter；Ctrl + ÷ 插入分式，Tab 从分子移到分母，数学结果应为 8/3。TI 手册也演示了从模板面板插入带方框的表达式，用方向键选格，填完后按 Enter。OpenPiCalc 增加了直接点格和漏填时定位，以适合纯触屏。空根号内按 Del 后的落点，以及求导模板漏填变量按 Enter 后的提示与落点，**TI 行为待验证**。可在空计算行分别插入空根号按 Del、插入一阶求导模板只填表达式后按 Enter，对照观察。[TI 分式按键示例](https://education.ti.com/en/customer-support/knowledge-base/ti-nspire-family/product-usage/34232) · [TI 手持机目录与模板](https://education.ti.com/html/eguides/nspire/EG_Nspire/EN/content/m_scratchpad/sc_inserting_items_from_the_catalog.HTML)
+
 编辑器和排版在 `ui/`，串口与触屏在同一个任务中依次调用 `core/session.hpp`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
 
 首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)

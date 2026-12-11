@@ -182,6 +182,133 @@ void division_checks() {
     }
 }
 
+void mixed_operand_checks() {
+    Editor linear;
+    type(linear,"2/3/4"); linear.press("Enter");
+    check(linear.result=="1/6","two linear slashes evaluate left to right");
+    linear.recall(0,false); linear.press("Enter");
+    check(linear.result=="1/6","recalled chain keeps left association");
+
+    Editor ed;
+    type(ed,"2/"); ed.press("Frac"); ed.press("3"); ed.press("Next"); ed.press("4");
+    auto draft=ed.draft_layout();
+    check(letters(draft)=="2/34" && draft.caret(1).y==0 &&
+          draft.caret(4).y<0 && draft.caret(ed.cursor).y>0,"linear divisor is a whole stacked fraction");
+    ed.press("Enter");
+    check(ed.result=="8/3","divide by a template fraction");
+    auto sheet=compose(ed,1280,300);
+    const auto& math=row(sheet,RowKind::expression).math;
+    check(math.caret(0).y<0 && math.caret(3).y>0 && math.caret(7).y>math.caret(3).y,
+          "history displays complete fraction below outer division bar");
+    ed.recall(0,false);
+    check(ed.fraction_bars.size()==2 && ed.draft_layout().fields.size()==4,"recall restores both nested fraction fields");
+    Editor corrected=ed;
+    tap_digit_end(corrected,'4'); corrected.press("Del"); corrected.press("5"); corrected.press("Enter");
+    check(corrected.result=="10/3","edit inner denominator of recalled division");
+    ed.press("Enter");
+    check(ed.result=="8/3","history recall of mixed division preserves grouping");
+
+    for (const auto& tail:{std::pair{"*2","16/3"},std::pair{"+1","11/3"},std::pair{"^2","32/9"}}) {
+        Editor combined;
+        type(combined,"2/"); combined.press("Frac"); combined.press("3");
+        combined.press("Next"); combined.press("4"); combined.press("Next");
+        type(combined,tail.first); combined.press("Enter");
+        check(combined.result==tail.second,"mixed divisor preserves trailing operator precedence");
+        combined.recall(0,false); combined.press("Enter");
+        check(combined.result==tail.second,"recall with trailing operator preserves precedence");
+    }
+    Editor powered;
+    powered.press("Frac"); powered.press("3"); powered.press("Next"); powered.press("4");
+    powered.press("Next"); powered.press("Power"); powered.press("2");
+    check(letters(powered.draft_layout())=="342","a powered fraction stays stacked with no visible wrapper");
+    powered.press("Enter");
+    check(powered.result=="9/16","a power applies to the complete fraction operand");
+
+    Editor nested;
+    nested.press("Frac"); nested.press("2"); nested.press("Next"); nested.press("Frac");
+    nested.press("3"); nested.press("Next"); nested.press("4"); nested.press("Enter");
+    check(nested.result=="8/3","nested Frac denominator is one operand");
+}
+
+void function_field_checks() {
+    for (const std::string name:{"sqrt","factor","sin","cos","diff"}) {
+        for (bool menu:{false,true}) {
+            Editor ed;
+            type(ed,"2+");
+            if (menu) ed.press(name);
+            else type(ed,name+"(");
+            check(ed.draft_layout().fields.size()==(name=="diff" ? 2u : 1u),
+                  "typing and catalogue expose the same argument fields");
+            ed.press("Del");
+            check(ed.input=="2+" && ed.cursor==2,"remove entire empty function and preserve its left neighbour");
+        }
+    }
+    Editor nested;
+    nested.press("Frac"); nested.press("9"); nested.press("Next"); nested.press("sqrt"); nested.press("4");
+    nested.press("Del");
+    check(nested.input=="(9)/(sqrt())","erase digit while retaining radical and outer fraction");
+    nested.press("Del");
+    check(nested.input=="(9)/()" && nested.cursor==5,"remove empty radical only");
+    nested.press("("); nested.press("Del");
+    check(nested.input=="(9)/()" && nested.cursor==5,"remove empty parentheses only");
+    nested.press("("); nested.press(")"); nested.press("Del"); nested.press("Del");
+    check(nested.input=="(9)/()" && nested.cursor==5,"re-enter empty pair from outside and remove it cleanly");
+    nested.press("5"); nested.press("Enter");
+    check(nested.result=="9/5","remaining fraction can be completed");
+
+    Keyboard keyboard;
+    Editor menu;
+    keyboard.activate(0,7,menu); keyboard.activate(0,1,menu);
+    check(menu.input=="diff(,)" && menu.cursor==5 && menu.history.empty(),"catalogue diff opens two slots at expression");
+    auto view=menu.draft_layout();
+    for (const Field& f:view.fields)
+        check(view.hit(f.x+f.width/2,f.axis)==f.begin,"tap blank derivative argument");
+    menu.press("Next"); menu.press("Del");
+    check(menu.input.empty(),"cancel derivative from either blank slot");
+
+    menu.press("diff"); type(menu,"x*"); menu.press("sin"); menu.press("x");
+    menu.press("Next"); menu.press("Next"); menu.press("x");
+    Editor direct;
+    type(direct,"diff(x*sin(x),x)");
+    check(menu.input=="diff(x*sin(x),x)" && direct.input==menu.input &&
+          menu.history.empty() && direct.result.empty(),"nested template and direct typing produce identical unevaluated derivative");
+    for (auto* ed:{&menu,&direct}) {
+        ed->press("Enter");
+        check(ed->result=="sin(x)+x*cos(x)" || ed->result=="x*cos(x)+sin(x)","Giac evaluates the completed symbolic derivative");
+    }
+}
+
+void missing_field_checks() {
+    Editor ed;
+    ed.press("7"); ed.press("Enter"); ed.press("diff"); ed.press("Next"); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the expression" && ed.cursor==5 &&
+          ed.input=="diff(,)" && ed.history.size()==1,"Enter focuses first required expression without committing");
+    type(ed,"x^2"); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the variable" && ed.cursor==9 && ed.history.size()==1,
+          "missing derivative variable is identified and focused");
+    ed.press("x"); ed.press("Enter");
+    check(ed.result=="2*x" && ed.history.size()==2,"fill derivative variable at focused cursor and submit");
+
+    ed.press("Frac"); ed.press("Next"); ed.press("Enter");
+    check(ed.result=="Fill the numerator" && ed.cursor==1,"focus empty numerator first");
+    ed.press("2"); ed.press("Enter");
+    check(ed.result=="Fill the denominator" && ed.cursor==5,"focus empty denominator next");
+    ed.press("sqrt"); ed.press("Enter");
+    check(ed.result=="Fill the radicand" && ed.cursor==10,"identify a missing radicand inside a denominator");
+    ed.press("9"); ed.press("Enter");
+    check(ed.result=="2/3","repair nested empty slot and evaluate");
+
+    ed.press("sin"); ed.press("3"); ed.press("Power"); ed.press("Next"); ed.press("Enter");
+    check(ed.result=="Fill the exponent" && ed.cursor==7,"identify a missing exponent inside a function");
+    ed.press("Clear"); ed.press("cos"); ed.press("Next"); ed.press("Enter");
+    check(ed.result=="Fill the argument" && ed.cursor==4,"identify empty function argument after leaving it");
+    ed.press("Clear"); type(ed,"()+"); ed.press("sqrt"); ed.press("Enter");
+    check(ed.result=="Fill the empty slot" && ed.cursor==1,"earlier empty parentheses take priority over later missing argument");
+    ed.press("Clear"); type(ed,"1+*2"); ed.press("Enter");
+    check(ed.error && ed.result=="undef" && ed.input=="1+*2" && ed.cursor==4 && ed.history.size()==3,
+          "unlocated Giac error preserves original draft, cursor and history");
+}
+
 void draft_space_checks() {
     Editor ed;
     for (int count=0;count<=32;++count) {
@@ -217,6 +344,9 @@ void draft_space_checks() {
 }
 
 int main() {
+    mixed_operand_checks();
+    function_field_checks();
+    missing_field_checks();
     draft_space_checks();
     division_checks();
     backspace_checks();

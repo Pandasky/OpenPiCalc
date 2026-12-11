@@ -55,7 +55,7 @@ static Worksheet compose_rows(const Editor& editor, int width, int height, int s
         auto answer = entry.answer.size()>Editor::limit ? plain(entry.answer,size,pan,available)
                                                       : layout(entry.answer,true,size);
         append(RowKind::answer,i-1,std::move(answer));
-        append(RowKind::expression,i-1,layout(entry.input,false,size));
+        append(RowKind::expression,i-1,layout(entry.input,false,size,&entry.fraction_bars,true));
     }
     // Top-align a short worksheet and stop scrolling at the oldest entry.
     const int excess = std::max(0,y);
