@@ -441,6 +441,51 @@ void missing_field_checks() {
           "unlocated Giac error preserves original draft, cursor and history");
 }
 
+void draft_pan_checks() {
+    check(!openpicalc::diagnostics::check_long_draft(1280,300),"swipe to edit the beginning of an exact 61-digit answer");
+    Editor ed;
+    ed.history.push_back({"10^80",std::string(81,'1'),{}});
+    for (auto key:{"Frac","9","Next","5","Next"}) ed.press(key);
+    for (int i=0;i<30;++i) type(ed,"+1");
+    auto sheet=compose(ed,1280,300,0,80);
+    const auto& draft=row(sheet,RowKind::draft);
+    const int answer_x=row(sheet,RowKind::answer).x;
+    const int last_cursor=ed.cursor;
+    check(sheet.draft_pan_limit>100 && sheet.draft_pan==sheet.draft_pan_limit,"typing follows the end of a wide draft");
+    check(sheet.row_at(draft.axis)==&draft && sheet.row_at(row(sheet,RowKind::answer).axis)->kind==RowKind::answer,
+          "identify draft and history by drag origin");
+    sheet.set_draft_pan(96);
+    check(draft.x==24-96 && row(sheet,RowKind::answer).x==answer_x && ed.cursor==last_cursor,
+          "draft pan shifts only the draft and leaves the caret in place");
+    auto retained=vertical_sheet(ed,1280,300,80);
+    retained.set_draft_pan(sheet.draft_pan);
+    check(row(retained,RowKind::draft).x==draft.x,"vertical scroll keeps the draft offset");
+    sheet.set_draft_pan(-1000);
+    check(!sheet.set_draft_pan(-1) && draft.x==24,"dragging past the left end clamps at the beginning");
+    auto five=draft.math.caret(6); // (9)/(5) just before the closing parenthesis
+    check(sheet.tap(ed,draft.x+five.x,draft.axis+five.y) && ed.cursor==6,
+          "tap the denominator after panning back to a fraction");
+    ed.press("Del"); ed.press("3"); ed.press("Enter");
+    check(ed.result=="33","panned denominator edit evaluates 9/3 plus thirty ones");
+
+    Editor number;
+    number.press(std::string(90,'7'));
+    auto narrow=compose(number,320,180);
+    narrow.set_draft_pan(300);
+    const auto& digits=row(narrow,RowKind::draft);
+    narrow.tap(number,140,digits.axis);
+    number.press("1");
+    auto after=compose(number,320,180,0,0,narrow.draft_pan);
+    check(after.draft_pan==300,"typing at a visible middle position keeps it on screen");
+    after.set_draft_pan(100000);
+    check(after.draft_pan==after.draft_pan_limit && !after.set_draft_pan(100000),"clamp at the last digit");
+    number.press("Undo");
+    check(number.input==std::string(90,'7'),"panning and tapping consume no undo steps");
+    number.press("Clear"); number.press("3");
+    auto short_draft=compose(number,320,180,0,0,after.draft_pan);
+    check(short_draft.draft_pan==0 && !short_draft.set_draft_pan(80),"short or cleared draft starts at left margin");
+}
+
 void draft_space_checks() {
     Editor ed;
     for (int count=0;count<=32;++count) {
@@ -497,6 +542,7 @@ int main() {
     function_field_checks();
     missing_field_checks();
     draft_space_checks();
+    draft_pan_checks();
     product_recall_checks();
     history_hit_checks();
     draft_undo_checks();
