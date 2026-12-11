@@ -7,6 +7,11 @@
 
 namespace openpicalc::ui {
 
+// Plain arithmetic and function calls understood by the worksheet typesetter.
+inline bool uses_math_characters(std::string_view text) {
+    return text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-*/^()=,")==text.npos;
+}
+
 struct FractionSpan { int begin,bar,end; };
 std::vector<FractionSpan> fraction_spans(const std::string& text,const std::vector<int>& bars);
 std::string_view function_before(const std::string& text,int open);

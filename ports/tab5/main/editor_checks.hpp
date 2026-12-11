@@ -24,7 +24,7 @@ inline const char* check_expand_recall(int width,int height) {
     if (sheet.tap(editor,24,answer->axis) || editor.input!="expand()" || editor.cursor!=7)
         return "blank history touch";
     auto tap_answer=[&] { return sheet.tap(editor,answer->x+answer->math.width/2,answer->axis); };
-    if (!tap_answer() || editor.input.find(editor.history.front().answer)==std::string::npos)
+    if (!tap_answer() || editor.input!="expand((x-1)*(x+1))" || editor.cursor!=int(editor.input.size())-1)
         return "recall factor answer";
     keys.activate(3,6,editor); // Undo
     if (editor.input!="expand()" || editor.cursor!=7 || editor.history.size()!=1)

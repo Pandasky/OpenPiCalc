@@ -37,6 +37,8 @@ TI‑Nspire CX II CAS 在计算草稿中用 ↑ 或 ↓ 选中历史答案 `2*x`
 
 直接按除号时，草稿横排显示 `9/5`。在末尾点两次 `Del`，依次显示 `9/`、`9`。按 Enter 提交 `9/12` 后，历史原式与精确结果分别排成上下分式 9/12 和 3/4。点历史原式调回可编辑的上下分式 9/12，点历史答案则插入上下分式 3/4。光标位于调回内容的右侧，可直接接 +1，也可点选分母修改。
 
+将历史原式或答案调入空函数参数时，普通数学表达式沿用自身的括号。例如先算 `diff(x^2,x)` 得到 `2*x`，再点 `Funcs → diff`，点右侧的历史答案。第一格显示 `2*x`，光标在 `x` 右侧。点 `Next`，在第二格输入 `x`，按 `Enter` 得到 `2`。如果先在第一格输入 `1/` 再点同一答案，该格显示 `1/(2*x)`。TI‑Nspire CX II CAS 在计算行的模板内可以用 ↑ 或 ↓ 选中历史里的 `2*x`，按 Enter 复制到输入行。可在求导模板的表达式格复核，复制后是否另加一层括号，TI 行为待验证。[TI 手持机历史调回](https://education.ti.com/html/eguides/nspire/EG_Nspire/EN/content/m_scratchpad/sc_viewing_the_history.HTML)
+
 用 `Frac` 在 Tab5 上编辑分式时，每次点 `Del` 都按当前光标位置处理。输入 `9/4` 后，光标留在分母末尾。点一次删除 4，立即填 5 并按 Enter 可得到 `9/5`。若分母留空，再点一次会回到分子 9 末尾。继续退格先删除 9，再移除整个空分式。误点 `Frac` 后可以按一次 `Del` 撤掉。指数同理，在 `3²` 的指数末尾退格，先删除 2，再撤掉空指数并保留 3。两次点按之间的间隔不限。
 
 TI‑Nspire CX II CAS 可用 Ctrl + ÷ 建立分式，填完分子后按 Tab 到分母。退格的对照步骤是输入 9、Tab、4，在 4 后按 Del，再在空分母按 Del。手册说明 Del 删除光标前一个字符；第二次按键后的光标位置和横线状态仍待 TI 真机验证。[TI 分式示例](https://education.ti.com/en/customer-support/knowledge-base/ti-nspire-family/product-usage/34232) · [TI 手持机按键](https://education.ti.com/html/eguides/nspire/EG_Nspire/EN/content/m_hh_gs/gsc_cx_hh_keys.HTML)

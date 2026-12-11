@@ -149,6 +149,49 @@ void product_recall_checks() {
     check(ed.result=="1/6","evaluate using the entire recalled divisor");
 }
 
+void argument_recall_checks() {
+    Editor ed;
+    type(ed,"diff(x^2,x)"); ed.press("Enter");
+    ed.press("diff"); ed.recall(0,true);
+    check(ed.input=="diff(2*x,)" && ed.cursor==8 && ed.result.empty() && ed.history.size()==1,
+          "history product fills an empty function argument with the caret after x");
+    ed.press("Undo");
+    check(ed.input=="diff(,)" && ed.cursor==5,"undo restores the empty derivative argument");
+    ed.recall(0,true); ed.press("Next"); ed.press("x"); ed.press("Enter");
+    check(ed.result=="2","Giac differentiates the recalled product");
+    ed.press("diff"); ed.recall(0,true); ed.press("Power"); ed.press("2");
+    ed.press("Next"); ed.press("Next"); ed.press("x"); ed.press("Enter");
+    check(ed.history.back().input=="diff(2*x^(2),x)" && (ed.result=="2*2*x" || ed.result=="4*x"),
+          "a power typed after recalled 2*x attaches to x inside the argument");
+
+    Editor nested;
+    type(nested,"9/12"); nested.press("Enter");
+    nested.press("factor"); nested.press("sqrt"); nested.recall(0,true);
+    check(nested.input=="factor(sqrt((3)/(4)))" && nested.fraction_bars.size()==1 &&
+          nested.input[nested.fraction_bars.front()]=='/',"nested argument uses the restored fraction bar");
+    tap_digit_end(nested,'4'); nested.press("Del"); nested.press("3"); nested.press("Enter");
+    check(nested.result=="1","correct denominator inside recalled radical and evaluate");
+
+    Editor original;
+    type(original,"diff(x^2,x)"); original.press("Enter");
+    original.press("factor"); original.recall(0,false);
+    check(original.input=="factor(diff(x^2,x))","inner function comma still belongs to one recalled argument");
+    original.press("Enter"); check(original.result=="2*x","evaluate the nested function from history");
+    original.press("factor"); original.press("1"); original.press("/"); original.recall(0,true);
+    check(original.input=="factor(1/(2*x))","keep grouping when appending a divisor inside a nonempty argument");
+    Editor sequence;
+    sequence.history.push_back({"1,2","1,2",{}});
+    sequence.press("factor"); sequence.recall(0,false);
+    check(sequence.input=="factor((1,2))","top-level comma cannot introduce a second argument");
+
+    Editor variable;
+    type(variable,"x^2"); variable.press("Enter");
+    variable.press("diff"); variable.press("Next"); variable.recall(0,true);
+    check(variable.input=="diff(,x^2)" && variable.cursor==9,"second derivative slot accepts a complete expression for editing");
+    variable.press("Undo"); variable.press("x"); variable.press("Enter");
+    check(variable.error && variable.cursor==5,"other empty derivative field still receives focus");
+}
+
 void history_hit_checks() {
     Editor ed;
     type(ed,"2*x"); ed.press("Enter"); type(ed,"1/");
@@ -545,6 +588,7 @@ int main() {
     draft_space_checks();
     draft_pan_checks();
     product_recall_checks();
+    argument_recall_checks();
     history_hit_checks();
     draft_undo_checks();
     division_checks();
