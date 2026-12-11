@@ -119,11 +119,7 @@ void Editor::recall(size_t index, bool answer) {
     std::string copy=answer ? item.answer : item.input;
     std::vector<int> bars=answer ? std::vector<int>{} : item.fraction_bars;
     if (copy.size()<=limit) restore_fractions(copy,bars);
-    const auto spans=fraction_spans(copy,bars);
-    bool single_fraction=std::any_of(spans.begin(),spans.end(),[&](const FractionSpan& span) {
-        return span.begin==0 && span.end==int(copy.size());
-    });
-    if (!input.empty() || (answer && !single_fraction)) {
+    if (!input.empty()) {
         auto wrapped=operand(copy);
         if (wrapped!=copy) for (int& bar:bars) ++bar;
         copy=std::move(wrapped);
