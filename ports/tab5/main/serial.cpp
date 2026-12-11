@@ -75,6 +75,8 @@ extern "C" void app_main() {
                 constexpr size_t prefix_size = sizeof(prefix) - 1;
                 if (count == 3 && std::memcmp(line, ":ui", 3) == 0)
                     touch_status(touch_ready);
+                else if (count == 6 && std::memcmp(line, ":m2mem", 6) == 0)
+                    touch_memory_test(touch_ready);
                 else if (count == 11 && std::memcmp(line, ":scrolltest", 11) == 0)
                     touch_scroll_test(touch_ready);
                 else if (count >= prefix_size && std::memcmp(line, prefix, prefix_size) == 0)

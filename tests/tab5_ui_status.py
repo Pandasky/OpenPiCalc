@@ -1,5 +1,7 @@
 """Read the running M2 display and touch status without resetting the calculator."""
 import argparse
+import json
+from pathlib import Path
 import time
 
 import serial
@@ -11,6 +13,8 @@ mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
 mode.add_argument("--scroll-test", action="store_true",
                   help="Benchmark 48 page submissions on the device with temporary example rows")
+mode.add_argument("--memory-report", type=Path, metavar="FILE",
+                  help="Run the on-device 32-calculation worksheet test and save byte counts as JSON")
 args = parser.parse_args()
 if args.watch < 0:
     parser.error("--watch must be nonnegative")
@@ -19,6 +23,40 @@ device.port = args.port
 device.dtr = device.rts = False
 with device:
     device.reset_input_buffer()
+    if args.memory_report:
+        stages = [("empty", 0), ("full", 32), ("scroll", 32), ("edited", 32), ("cleared", 0)]
+        samples = []
+        counters = {f"{region}_{metric}" for region in ("internal", "psram")
+                    for metric in ("free", "largest", "low")}
+        device.write(b":m2mem\n")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            line = device.readline().decode(errors="replace").strip()
+            if not line:
+                continue
+            print(line, flush=True)
+            if line.startswith("ERROR"):
+                raise SystemExit(1)
+            if line == "M2MEM PASS":
+                if len(samples) != len(stages):
+                    raise SystemExit("Incomplete M2 memory report")
+                args.memory_report.write_text(json.dumps(dict(units="bytes", samples=samples),
+                                                         indent=2) + "\n", encoding="utf-8")
+                print(f"PASS {len(samples)} memory stages ({args.port})")
+                raise SystemExit(0)
+            if line.startswith("M2MEM "):
+                fields = dict(token.split("=", 1) for token in line.split()[1:])
+                stage = fields.pop("stage")
+                history = int(fields.pop("history"))
+                if len(samples) >= len(stages) or (stage, history) != stages[len(samples)] or fields.keys() != counters:
+                    raise SystemExit(f"Unexpected memory sample: {line}")
+                values = {k: int(v) for k, v in fields.items()}
+                for region in ("internal", "psram"):
+                    free = values[f"{region}_free"]
+                    if not (0 < values[f"{region}_largest"] <= free and 0 <= values[f"{region}_low"] <= free):
+                        raise SystemExit(f"Inconsistent heap counters: {line}")
+                samples.append(dict(stage=stage, history=history, **values))
+        raise SystemExit("Timed out waiting for M2 memory report")
     if args.scroll_test:
         device.write(b":scrolltest\n")
         deadline = time.monotonic() + 10

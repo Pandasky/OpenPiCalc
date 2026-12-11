@@ -2,6 +2,7 @@
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
 #include "../ports/tab5/main/display_pages.hpp"
+#include "../ports/tab5/main/memory_workload.hpp"
 #include <cstdlib>
 #include <iostream>
 
@@ -371,6 +372,13 @@ void draft_space_checks() {
 }
 
 int main() {
+    {
+        Editor workload;
+        auto redraw=[&] { (void)compose(workload,1280,300); };
+        check(openpicalc::diagnostics::fill_history(workload,redraw),"memory diagnostic commits 32 verified Giac answers");
+        check(vertical_sheet(workload,1280,300).scroll_limit>0,"memory diagnostic history can scroll");
+        check(openpicalc::diagnostics::correct_fraction(workload,redraw),"memory diagnostic recalls and edits inner denominator");
+    }
     mixed_operand_checks();
     function_field_checks();
     missing_field_checks();
