@@ -8,7 +8,7 @@ constexpr Keys numbers = {
     {"7","8","9","/","Frac","sqrt","Next","Funcs"},
     {"4","5","6","*","(",")","x","ABC"},
     {"1","2","3","-","Power",",","Left","Right"},
-    {"0",".","=","+","Clear","Del","","Enter"}
+    {"0",".","=","+","Clear","Del","Undo","Enter"}
 };
 constexpr Keys letters = {
     {"a","b","c","d","e","f","g","123"},
@@ -36,7 +36,7 @@ void Keyboard::tap_tab(int x, int width) {
 }
 bool Keyboard::activate(int row, int col, Editor& editor) {
     std::string_view key(label(row,col));
-    if (key.empty()) return false;
+    if (key.empty() || (key=="Undo" && !editor.can_undo())) return false;
     if (key=="ABC") current=Page::letters;
     else if (key=="123") current=Page::numbers;
     else if (key=="Funcs") current=Page::catalog;

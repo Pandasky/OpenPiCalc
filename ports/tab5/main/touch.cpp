@@ -32,6 +32,7 @@ uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
     bool initialized=false;
+    bool undo_available=false;
     Keyboard::Page keys=Keyboard::Page::numbers;
     std::vector<Rect> ink_bounds;
 };
@@ -125,6 +126,31 @@ void slide(int dx,int dy) {
         if (pan!=next) worksheet(scroll,next);
     }
 }
+void draw_key(int row,int col) {
+    int top=keyboard_top(), w=screen.width(), h=screen.height()-top;
+    const char* key=keys.label(row,col);
+    if (!*key) return;
+    int x=col*w/cols+3, y=top+row*h/rows+3;
+    int kw=(col+1)*w/cols-x-3, kh=top+(row+1)*h/rows-y-3;
+    bool enter=std::strcmp(key,"Enter")==0;
+    screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
+    int cx=x+kw/2, cy=y+kh/2;
+    if (std::strcmp(key,"Power")==0) {
+        label(screen,"x",cx-15,cy-8,3,ink);
+        screen.drawRect(cx+3,cy-15,13,13,ink);
+        return;
+    }
+    if (std::strcmp(key,"Left")==0 || std::strcmp(key,"Right")==0) {
+        int direction=key[0]=='R' ? 1 : -1;
+        screen.drawFastHLine(cx-14,cy,29,ink);
+        for (int dy : {-8,8}) screen.drawLine(cx+direction*14,cy,cx+direction*6,cy+dy,ink);
+        return;
+    }
+    int size=std::strlen(key)>4 ? 2 : 3;
+    const bool disabled=std::strcmp(key,"Undo")==0 && !editor.can_undo();
+    const uint32_t color=enter ? bg : (disabled ? 0x799198u : ink);
+    label(screen,key,x+(kw-int(std::strlen(key))*6*size)/2,y+(kh-8*size)/2,size,color);
+}
 void keyboard() {
     int top=keyboard_top(), w=screen.width(), h=screen.height()-top;
     int tab_y=tabs_top();
@@ -138,28 +164,8 @@ void keyboard() {
         label(screen,name,(left+right-int(std::strlen(name))*18)/2,tab_y+(top-tab_y-24)/2,3,active ? bg : ink);
     }
     screen.fillRect(0,top,w,h,bg);
-    for (int row=0;row<rows;++row) for (int col=0;col<cols;++col) {
-        const char* key=keys.label(row,col);
-        if (!*key) continue;
-        int x=col*w/cols+3, y=top+row*h/rows+3;
-        int kw=(col+1)*w/cols-x-3, kh=top+(row+1)*h/rows-y-3;
-        bool enter=std::strcmp(key,"Enter")==0;
-        screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
-        int cx=x+kw/2, cy=y+kh/2;
-        if (std::strcmp(key,"Power")==0) {
-            label(screen,"x",cx-15,cy-8,3,ink);
-            screen.drawRect(cx+3,cy-15,13,13,ink);
-            continue;
-        }
-        if (std::strcmp(key,"Left")==0 || std::strcmp(key,"Right")==0) {
-            int direction=key[0]=='R' ? 1 : -1;
-            screen.drawFastHLine(cx-14,cy,29,ink);
-            for (int dy : {-8,8}) screen.drawLine(cx+direction*14,cy,cx+direction*6,cy+dy,ink);
-            continue;
-        }
-        int size=std::strlen(key)>4 ? 2 : 3;
-        label(screen,key,x+(kw-int(std::strlen(key))*6*size)/2,y+(kh-8*size)/2,size,enter ? bg : ink);
-    }
+    for (int row=0;row<rows;++row)
+        for (int col=0;col<cols;++col) draw_key(row,col);
 }
 bool present() {
     if (!dirty) return false;
@@ -171,6 +177,8 @@ bool present() {
     dpi->setDrawBuffer(buffers[index]);
     paint_worksheet(page);
     if (!page.initialized || page.keys!=keys.page()) keyboard();
+    else if (keys.page()==Keyboard::Page::numbers && page.undo_available!=editor.can_undo())
+        draw_key(3,6); // Undo, between Del and Enter.
     // draw_bitmap on an IDF-owned page writes back its cache and selects it
     // for the next display DMA frame. Rotation stays in M5GFX drawing code.
     const auto& cfg=dpi->config();
@@ -183,6 +191,7 @@ bool present() {
     page_ring.submit(index,epoch());
     page.initialized=true;
     page.keys=keys.page();
+    page.undo_available=editor.can_undo();
     last_render_us=esp_timer_get_time()-start;
     ++frames;
     dirty=false;
@@ -355,8 +364,8 @@ bool measure_ui_stage(const char* name,Operation operation) {
 
 void touch_memory_test(bool ready) {
     if (!ready) { puts("ERROR M2 display unavailable"); return; }
-    if (held || !editor.history.empty() || !editor.input.empty()) {
-        puts("ERROR M2MEM requires empty worksheet and no active touch");
+    if (held || !editor.history.empty() || !editor.input.empty() || editor.can_undo()) {
+        puts("ERROR M2MEM requires empty worksheet, no pending undo and no active touch");
         return;
     }
     const auto saved_drag=drag;
@@ -380,8 +389,7 @@ void touch_memory_test(bool ready) {
     drag=saved_drag;
     // Only test-generated UI rows exist here. Giac keeps its own session history.
     editor.history.clear();
-    editor.press("Clear");
-    editor.latest_large=false;
+    editor.reset_draft();
     try {
         if (measure_ui_stage("cleared",[] { redraw_test_draft(); return true; }) && ok)
             puts("M2MEM PASS");

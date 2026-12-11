@@ -147,6 +147,109 @@ void product_recall_checks() {
     check(ed.result=="1/6","evaluate using the entire recalled divisor");
 }
 
+void history_hit_checks() {
+    Editor ed;
+    type(ed,"2*x"); ed.press("Enter"); type(ed,"1/");
+    auto sheet=compose(ed,1280,300);
+    const auto& answer=row(sheet,RowKind::answer);
+    const auto& original=row(sheet,RowKind::expression);
+    check(!sheet.tap(ed,40,answer.axis) && ed.input=="1/" && ed.cursor==2,
+          "blank space beside right-aligned history leaves draft alone");
+    check(!sheet.tap(ed,1200,original.axis) && ed.input=="1/",
+          "blank space beside left-aligned history leaves draft alone");
+    check(sheet.tap(ed,answer.x-12,answer.axis) && ed.input=="1/(2*x)",
+          "tap just left of the visible answer inserts the whole divisor");
+    ed.press("Undo");
+    check(ed.input=="1/" && ed.cursor==2 && ed.history.size()==1,
+          "undo a recalled product without changing its history");
+    auto retained=vertical_sheet(ed,1280,300);
+    const auto& first=row(retained,RowKind::expression);
+    check(retained.tap(ed,first.x+first.math.width+10,first.axis) && ed.input=="1/(2*x)",
+          "tap the padded right edge of an original in the retained sheet");
+
+    Editor wide;
+    wide.history.push_back({"1",std::string(75,'4'),{}});
+    auto unshifted=compose(wide,1280,300);
+    auto shifted=compose(wide,1280,300,0,unshifted.pan_limit);
+    const auto& wide_answer=row(shifted,RowKind::answer);
+    const int end=wide_answer.x+wide_answer.math.width;
+    check(unshifted.pan_limit>0 && !shifted.tap(wide,end+16,wide_answer.axis) && wide.input.empty(),
+          "blank margin past a horizontally scrolled answer ignores taps");
+    check(shifted.tap(wide,end-1,wide_answer.axis) && wide.input==std::string(75,'4'),
+          "rightmost visible digit of a scrolled answer recalls it");
+}
+
+void draft_undo_checks() {
+    Editor ed;
+    Keyboard keys;
+    auto undo=[&] { keys.activate(3,6,ed); };
+    check(std::string(keys.label(3,6))=="Undo","numeric keyboard contains Undo beside Del");
+    check(!keys.activate(3,6,ed),"unavailable Undo ignores a tap");
+    for (auto key:{"Frac","1","2","Next","3","4","5"}) ed.press(key);
+    int caret=ed.cursor;
+    auto bars=ed.fraction_bars;
+    keys.activate(3,4,ed); undo();
+    check(ed.input=="(12)/(345)" && ed.cursor==caret && ed.fraction_bars==bars &&
+          ed.draft_layout().caret(ed.cursor).y>0,"Clear and Undo restore fraction, denominator and caret");
+    Editor submit_restored=ed;
+    submit_restored.press("Enter");
+    check(submit_restored.result=="4/115" && !submit_restored.can_undo(),
+          "submit restored fraction as an exact result and end its draft");
+    ed.press("Left"); ed.press("Del"); undo();
+    check(ed.input=="(12)/(345)" && ed.cursor==caret-1,"undo mid-field deletion restores its insertion point");
+    ed.press("Next"); keys.tap_tab(640,1280); keys.tap_tab(1,1280); undo();
+    check(ed.input=="(12)/(34)" && ed.cursor==caret-1,"field navigation and tab changes consume no undo steps");
+    ed.press("Enter"); undo();
+    check(ed.history.size()==1 && ed.result=="6/17" && ed.input.empty(),"successful Enter starts a new undo history");
+
+    ed.press("Power"); undo();
+    check(ed.input.empty() && ed.latest_large && ed.result=="6/17","undo to the just-computed answer");
+    ed.press("*"); ed.press("1"); ed.press("Enter");
+    check(ed.result=="6/17","operator continuation after undo still uses the exact previous answer");
+
+    Editor nested;
+    for(auto key:{"sqrt","Frac","Next","Del"}) nested.press(key);
+    nested.press("Undo");
+    check(nested.input=="sqrt(()/())" && nested.fraction_bars.size()==1 &&
+          nested.draft_layout().caret(nested.cursor).y>0,"undo removal restores inner fraction in its denominator");
+    nested.press("Enter"); nested.press("Undo");
+    check(nested.input=="sqrt()" && nested.cursor==5,"failed Enter and navigation do not consume an edit");
+
+    Editor linear;
+    type(linear,"9/5"); linear.press("Clear"); linear.press("Clear"); linear.press("Undo");
+    check(linear.input=="9/5" && linear.fraction_bars.empty() && letters(linear.draft_layout())=="9/5",
+          "undo preserves a linear slash and ignores empty Clear");
+
+    Editor insertion;
+    type(insertion,"9/5"); insertion.press("Enter");
+    for (auto key:{"Frac","1","Next"}) insertion.press(key);
+    const auto old_bars=insertion.fraction_bars;
+    const int old_cursor=insertion.cursor;
+    insertion.recall(0,true);
+    check(insertion.fraction_bars.size()==2,"recall inside a denominator inserts a nested fraction");
+    insertion.press("Undo");
+    check(insertion.input=="(1)/()" && insertion.fraction_bars==old_bars && insertion.cursor==old_cursor,
+          "undo nested recall restores original bar and empty denominator focus");
+
+    Editor finite;
+    type(finite,"1234567890");
+    for(int i=0;i<9;++i) finite.press("Undo");
+    check(finite.input=="12" && finite.cursor==2,"only the last eight draft edits can be undone");
+    finite.press("7"); finite.press("Undo");
+    check(finite.input=="12","new edits after undo start from the restored draft");
+
+    Editor full;
+    full.press(std::string(Editor::limit,'1')); full.press("2"); full.press("Undo");
+    check(full.input.empty() && !full.error,"rejected oversized input does not displace an undo step");
+
+    Editor moves;
+    for(auto key:{"Frac","9","Next","Del","Undo"}) moves.press(key);
+    check(moves.input=="()/()" && moves.cursor==1,"Del moving to the numerator consumes no undo step");
+    Editor delimiters;
+    type(delimiters,"diff(x,"); delimiters.press("Undo");
+    check(delimiters.input=="diff(,)" && delimiters.cursor==5,"overtype of a template comma consumes no undo step");
+}
+
 void division_checks() {
     Editor ed;
     type(ed,"9/5");
@@ -384,6 +487,8 @@ int main() {
     missing_field_checks();
     draft_space_checks();
     product_recall_checks();
+    history_hit_checks();
+    draft_undo_checks();
     division_checks();
     backspace_checks();
     openpicalc::DisplayPages ring;

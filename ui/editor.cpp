@@ -113,6 +113,40 @@ Layout Editor::draft_layout() const {
     return layout(input,false,32,&fraction_bars);
 }
 
+void Editor::remember_edit() {
+    SavedDraft previous{input,fraction_bars,cursor,latest_large,
+                        latest_large && !error && !result.empty() && !history.empty()};
+    if (undo_steps.size()==undo_limit) undo_steps.erase(undo_steps.begin());
+    undo_steps.push_back(std::move(previous));
+}
+
+void Editor::reset_draft() {
+    undo_steps.clear();
+    input.clear();
+    fraction_bars.clear();
+    cursor=0;
+    latest_large=false;
+    result.clear();
+    error=false;
+}
+
+void Editor::insert_text(const std::string& text,int back,const std::vector<int>& bars) {
+    const auto size=input.size()+text.size();
+    if (size>limit) { result="Input limit: 128 characters"; error=true; return; }
+    if (text.empty()) return;
+    // Complete potentially allocating operations before moving any existing slash offsets.
+    if (size>input.capacity()) input.reserve(size);
+    fraction_bars.reserve(fraction_bars.size()+bars.size());
+    remember_edit();
+    input.insert(cursor,text);
+    for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(text.size());
+    for (int bar:bars) fraction_bars.push_back(cursor+bar);
+    cursor+=int(text.size())-back;
+    latest_large=false;
+    result.clear();
+    error=false;
+}
+
 void Editor::recall(size_t index, bool answer) {
     if (index >= history.size()) return;
     const auto& item = history[index];
@@ -124,18 +158,7 @@ void Editor::recall(size_t index, bool answer) {
         if (wrapped!=copy) for (int& bar:bars) ++bar;
         copy=std::move(wrapped);
     }
-    if (input.size() + copy.size() > limit) {
-        result = "Input limit: 128 characters";
-        error = true;
-        return;
-    }
-    for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(copy.size());
-    for (int bar:bars) fraction_bars.push_back(cursor+bar);
-    input.insert(cursor, copy);
-    cursor += int(copy.size());
-    latest_large = false;
-    result.clear();
-    error = false;
+    insert_text(copy,0,bars);
 }
 static const char* focus_missing_field(Editor& editor) {
     auto blank=editor.input.find("()");
@@ -152,6 +175,19 @@ static const char* focus_missing_field(Editor& editor) {
 }
 
 void Editor::press(const std::string& key) {
+    if (key == "Undo") {
+        if (!can_undo()) return;
+        auto& previous=undo_steps.back();
+        if (previous.resume_answer) result=history.back().answer;
+        else result.clear();
+        input=std::move(previous.input);
+        fraction_bars=std::move(previous.fraction_bars);
+        cursor=previous.cursor;
+        latest_large=previous.latest_large;
+        error=false;
+        undo_steps.pop_back();
+        return;
+    }
     if (key == "Enter") {
         if (input.empty()) return;
         if (const char* missing=focus_missing_field(*this)) {
@@ -160,33 +196,41 @@ void Editor::press(const std::string& key) {
             return;
         }
         auto value = Session::current().evaluate(evaluation_text(input,fraction_bars));
-        result = value.text;
-        error = !value.ok;
         if (value.ok) {
-            history.push_back({input, result, fraction_bars});
+            history.push_back({input, value.text, fraction_bars});
             if (history.size() > history_limit) history.pop_front();
-            fraction_bars.clear();
-            input.clear();
-            cursor = 0;
+            reset_draft();
             latest_large = true;
         }
+        result=std::move(value.text);
+        error=!value.ok;
         return;
     }
     if (key == "Left" || key == "Right" || key == "Next") {
         cursor = draft_layout().move(cursor,key);
         return;
     }
-    if (key == "Clear") { fraction_bars.clear(); input.clear(); cursor = 0; }
+    if (key == "Clear") {
+        if (!input.empty()) remember_edit();
+        fraction_bars.clear();
+        input.clear();
+        cursor=0;
+    }
     else if (key == "Del") {
         if (!cursor) return;
-        int old_size=int(input.size());
-        if (!backspace_template(input,cursor,fraction_bars)) input.erase(--cursor,1);
-        int removed=old_size-int(input.size());
+        // At a field boundary Del may only move the caret.
+        auto edited=input;
+        int next_cursor=cursor;
+        if (!backspace_template(edited,next_cursor,fraction_bars)) edited.erase(--next_cursor,1);
+        int removed=int(input.size()-edited.size());
         if (removed) {
-            auto erased=[&](int bar){return bar>=cursor && bar<cursor+removed;};
+            remember_edit();
+            input.swap(edited);
+            auto erased=[&](int bar){return bar>=next_cursor && bar<next_cursor+removed;};
             fraction_bars.erase(std::remove_if(fraction_bars.begin(),fraction_bars.end(),erased),fraction_bars.end());
-            for (int& bar:fraction_bars) if (bar>=cursor) bar-=removed;
+            for (int& bar:fraction_bars) if (bar>=next_cursor) bar-=removed;
         }
+        cursor=next_cursor;
     } else if (cursor<int(input.size()) &&
                ((key==")" && input[cursor]==')') ||
                 (key=="," && input[cursor]==',' && derivative_separator(input,cursor)>=0))) {
@@ -208,11 +252,9 @@ void Editor::press(const std::string& key) {
         if (input.empty() && latest_large && !error && !result.empty() &&
             (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power"))
             insert = operand(history.back().answer) + insert;
-        if (input.size() + insert.size() > limit) { result = "Input limit: 128 characters"; error = true; return; }
-        for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(insert.size());
-        if (key=="Frac") fraction_bars.push_back(cursor+2);
-        input.insert(cursor, insert);
-        cursor += int(insert.size()) - back;
+        if (key=="Frac") insert_text(insert,back,{2});
+        else insert_text(insert,back,{});
+        return;
     }
     if (key != "Clear") latest_large = false;
     result.clear();
