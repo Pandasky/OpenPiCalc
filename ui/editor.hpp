@@ -26,6 +26,20 @@ struct Editor {
     bool error = false;
     void press(const std::string& key);
     void recall(size_t index, bool answer);
+    bool can_undo() const { return !undo_steps.empty(); }
+    void reset_draft(); // End the draft, including its undo history.
+
+private:
+    struct SavedDraft {
+        std::string input;
+        std::vector<int> fraction_bars;
+        int cursor;
+        bool latest_large, resume_answer;
+    };
+    static constexpr size_t undo_limit = 8;
+    std::vector<SavedDraft> undo_steps;
+    void remember_edit();
+    void insert_text(const std::string& text,int back,const std::vector<int>& bars);
 };
 
 struct Mark {

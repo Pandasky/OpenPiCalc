@@ -89,8 +89,11 @@ bool Worksheet::tap(Editor& editor,int x,int y) const {
         if (line.kind==RowKind::message) return false;
         if (line.kind==RowKind::draft)
             editor.cursor=line.math.hit(x-line.x,y-line.axis);
-        else
+        else {
+            constexpr int touch_padding=16;
+            if (x<line.x-touch_padding || x>=line.x+line.math.width+touch_padding) return false;
             editor.recall(line.index,line.kind==RowKind::answer);
+        }
         return true;
     }
     return false;
