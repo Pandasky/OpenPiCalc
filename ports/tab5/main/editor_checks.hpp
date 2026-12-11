@@ -1,0 +1,54 @@
+#pragma once
+
+#include "../../../ui/keyboard.hpp"
+#include "../../../ui/worksheet.hpp"
+#include <algorithm>
+
+namespace openpicalc::diagnostics {
+// Use fresh drafts and the same keyboard, worksheet coordinates and Giac session as the UI.
+inline const char* check_expand_recall(int width,int height) {
+    ui::Editor editor;
+    ui::Keyboard keys;
+    for (auto key:{"factor","x","Power","2","Next","-","1","Enter"}) editor.press(key);
+    if (editor.result!="(x-1)*(x+1)") return "factor source";
+    keys.activate(0,7,editor); // Funcs
+    keys.activate(0,5,editor); // expand
+    if (keys.page()!=ui::Keyboard::Page::numbers || editor.input!="expand()" ||
+        editor.cursor!=7 || !editor.result.empty()) return "catalog template";
+
+    auto sheet=ui::compose(editor,width,height);
+    auto answer=std::find_if(sheet.lines.begin(),sheet.lines.end(),[](const auto& line) {
+        return line.kind==ui::RowKind::answer;
+    });
+    if (answer==sheet.lines.end()) return "missing history row";
+    if (sheet.tap(editor,24,answer->axis) || editor.input!="expand()" || editor.cursor!=7)
+        return "blank history touch";
+    auto tap_answer=[&] { return sheet.tap(editor,answer->x+answer->math.width/2,answer->axis); };
+    if (!tap_answer() || editor.input.find(editor.history.front().answer)==std::string::npos)
+        return "recall factor answer";
+    keys.activate(3,6,editor); // Undo
+    if (editor.input!="expand()" || editor.cursor!=7 || editor.history.size()!=1)
+        return "undo recalled answer";
+    if (!tap_answer()) return "repeat recall";
+    keys.activate(3,7,editor); // Enter
+    if (editor.error || editor.result!="x^2-1" || editor.history.size()!=2 || editor.can_undo())
+        return "expanded result";
+    return nullptr;
+}
+
+inline const char* check_fraction_undo() {
+    ui::Editor editor;
+    ui::Keyboard keys;
+    for (auto key:{"Frac","1","2","Next","3","4","5"}) editor.press(key);
+    const auto cursor=editor.cursor;
+    const auto bars=editor.fraction_bars;
+    keys.activate(3,4,editor); // Clear
+    if (!editor.input.empty()) return "clear fraction";
+    keys.activate(3,6,editor); // Undo
+    if (editor.input!="(12)/(345)" || editor.fraction_bars!=bars || editor.cursor!=cursor ||
+        editor.draft_layout().caret(cursor).y<=0) return "restore denominator caret";
+    keys.activate(3,7,editor); // Enter
+    if (editor.error || editor.result!="4/115") return "restored fraction result";
+    return nullptr;
+}
+}

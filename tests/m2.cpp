@@ -2,6 +2,7 @@
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
 #include "../ports/tab5/main/display_pages.hpp"
+#include "../ports/tab5/main/editor_checks.hpp"
 #include "../ports/tab5/main/memory_workload.hpp"
 #include <cstdlib>
 #include <iostream>
@@ -362,7 +363,7 @@ void mixed_operand_checks() {
 }
 
 void function_field_checks() {
-    for (const std::string name:{"sqrt","factor","sin","cos","diff"}) {
+    for (const std::string name:{"sqrt","factor","sin","cos","diff","expand"}) {
         for (bool menu:{false,true}) {
             Editor ed;
             type(ed,"2+");
@@ -475,6 +476,16 @@ void draft_space_checks() {
 }
 
 int main() {
+    check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
+    check(!openpicalc::diagnostics::check_fraction_undo(),"shared device check restores the denominator and computes 4/115");
+    Editor direct_expand;
+    type(direct_expand,"expand((x+2)^2)");
+    direct_expand.press("Enter");
+    check(direct_expand.result=="x^2+4*x+4","direct expand computes a different polynomial");
+    direct_expand.press("expand");
+    direct_expand.press("Enter");
+    check(direct_expand.error && direct_expand.result=="Fill the argument" && direct_expand.cursor==7,
+          "empty expand leaves focus on its required argument");
     {
         Editor workload;
         auto redraw=[&] { (void)compose(workload,1280,300); };

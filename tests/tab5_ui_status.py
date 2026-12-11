@@ -11,6 +11,8 @@ parser.add_argument("port")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
+mode.add_argument("--editor-test", action="store_true",
+                  help="Check catalog expansion, history touch targets and Undo on the device")
 mode.add_argument("--scroll-test", action="store_true",
                   help="Benchmark 48 page submissions on the device with temporary example rows")
 mode.add_argument("--memory-report", type=Path, metavar="FILE",
@@ -57,6 +59,23 @@ with device:
                         raise SystemExit(f"Inconsistent heap counters: {line}")
                 samples.append(dict(stage=stage, history=history, **values))
         raise SystemExit("Timed out waiting for M2 memory report")
+    if args.editor_test:
+        device.write(b":editcheck\n")
+        expected = ("M2EDIT expand=x^2-1", "M2EDIT fraction=4/115", "M2EDIT PASS")
+        deadline = time.monotonic() + 15
+        for event in expected:
+            while time.monotonic() < deadline:
+                line = device.readline().decode(errors="replace").strip()
+                if not line:
+                    continue
+                print(line, flush=True)
+                if line == event:
+                    break
+                if line.startswith(("ERROR", "M2EDIT")):
+                    raise SystemExit(f"Expected {event!r}, got {line!r}")
+            else:
+                raise SystemExit(f"Timed out waiting for {event}")
+        raise SystemExit(0)
     if args.scroll_test:
         device.write(b":scrolltest\n")
         deadline = time.monotonic() + 10

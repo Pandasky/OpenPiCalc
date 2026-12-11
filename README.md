@@ -12,7 +12,9 @@
 
 TI‑Nspire CX II CAS 在计算草稿中用 ↑ 或 ↓ 选中历史答案 `2*x`，按 Enter 将它复制到输入行。Tab5 用单点原式或答案完成调回。TI 用 Ctrl+Z 撤销最近一次操作。对于同一个上下分式 12/345，在分母末尾用 Ctrl+Del 清空，再按 Ctrl+Z，横线与光标是否一起恢复到原位，TI 行为待验证。[TI 手持机历史调回](https://education.ti.com/html/eguides/nspire/EG_Nspire/EN/content/m_scratchpad/sc_viewing_the_history.HTML) · [TI 撤销与重做](https://education.ti.com/en/customer-support/knowledge-base/ti-nspire-family/product-usage/21710)
 
-键盘上沿的三个页签始终位于同一位置。左侧 `123  + -` 打开数字和符号，中间 `ABC` 打开字母，右侧 `Functions` 打开函数目录。高亮表示当前页。切换时保留表达式和光标。目录提供 factor、diff、sqrt、sin 和 cos。输入左括号会补上右括号。模板插入后光标停在空位，只有按 `Enter` 才调用 M1 的本机 Giac 会话。
+键盘上沿的三个页签始终位于同一位置。左侧 `123  + -` 打开数字和符号，中间 `ABC` 打开字母，右侧 `Functions` 打开函数目录。高亮表示当前页。切换时保留表达式和光标。目录提供 factor、diff、sqrt、sin、cos 和 expand。输入左括号会补上右括号。模板插入后光标停在空位，只有按 `Enter` 才调用 M1 的本机 Giac 会话。
+
+要展开多项式，点 `Functions → expand`，光标落在括号内。可以直接填公式，也可以点历史因式分解的答案。例如先算 `factor(x^2-1)`，再把右侧的乘积点进 `expand(□)`。按 `Undo` 可撤掉刚插入的乘积，光标回到空参数。再点一次乘积并按 `Enter`，得到 `x²−1`。也可以用字母页输入 `expand` 再点左括号。TI‑Nspire CX II CAS 在 Calculator 页选 `Menu → Algebra → Expand`，在括号内填入 `(x−1)·(x+1)`，按 Enter 得到相同展开式。[TI 的 Expand 示例](https://education.ti.com/en/bulletinboard/leveragecas_pt2)
 
 数字页的幂键画作 `x□`（小方框在右上角）。点它之后，浅绿色底标出当前指数格。在格内按 `→` 移动一个字符，在格末按 `→` 退出一层。分式模板中用第一排的 `Next` 从分子跳到分母，或点屏幕直接选格。在分母、指数或根号格中按 `Next` 可直接退出该层。按 `Enter` 提交整式。
 
@@ -62,6 +64,10 @@ TI‑Nspire CX II CAS 的对应操作可以用同一道题比较。在空计算�
 & C:/Espressif/tools/python/python.exe ports/tab5/build.py
 & C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/tab5_ui_status.py COM7
 ```
+
+在刚启动的设备上给最后一条命令加 `--editor-test`，可复测展开模板、带空白的历史点按区域、撤销调回和分式光标恢复。诊断使用各自的临时草稿、板端键盘与工作表坐标，并在当前 Giac 会话求值。终端依次显示 `M2EDIT expand=x^2-1`、`M2EDIT fraction=4/115` 和 `M2EDIT PASS`。手指的实际命中感受需点屏验收。
+
+2026-12-11 在 COM7 的 Tab5 上刷入展开模板版。电脑端 224 项检查通过。镜像为 10,606,320 字节，写入 0x10000 后独立校验匹配，文件 SHA-256 为 `862b5c70b42bf4bf1431d45086cfd64776888a2c5415686c6a7ac8d3921789db`。板端编辑回归返回 `x^2-1`、`4/115` 和 `M2EDIT PASS`，M1 串口六题全部通过。屏幕报告 1280×720、触摸驱动就绪。滚动测试提交 48 帧用时 1.306 秒，平均每秒 36.8 帧。以上点位为程序输入的坐标，手指点按另验。
 
 在最后一条命令末尾加 `--watch 60`，可在实际点屏时连续一分钟查看键盘页和表达式的变化。计算记录版还返回记录条数 `history` 和最近一题的字号状态 `latest`。例如在屏幕提交 `3/6` 后应看到 `history=1 latest=large`，再输入 `x` 后应看到 `input=[x]` 和 `history=1 latest=compact`。
 

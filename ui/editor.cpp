@@ -5,6 +5,10 @@
 
 namespace openpicalc::ui {
 namespace {
+bool unary_template(std::string_view name) {
+    return name=="sqrt" || name=="factor" || name=="sin" || name=="cos" || name=="expand";
+}
+
 std::string operand(const std::string& value) {
     if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")==std::string::npos)
         return value;
@@ -83,7 +87,7 @@ std::string_view function_before(const std::string& text,int open) {
     int i=open;
     while (i>0 && (std::isalnum(static_cast<unsigned char>(text[i-1])) || text[i-1]=='_')) --i;
     auto name=std::string_view(text).substr(i,open-i);
-    for (auto known:{"sqrt","factor","sin","cos","diff"}) if (name==known) return name;
+    if (name=="diff" || unary_template(name)) return name;
     return {};
 }
 
@@ -245,7 +249,7 @@ void Editor::press(const std::string& key) {
         else if (key == "(") { insert = "()"; back = 1; }
         else if (key == "Frac") { insert = "()/()"; back = 4; }
         else if (key == "Power") { insert = "^()"; back = 1; }
-        else if (key == "sqrt" || key == "factor" || key == "sin" || key == "cos") {
+        else if (unary_template(key)) {
             insert += "()";
             back = 1;
         }

@@ -17,7 +17,7 @@ constexpr Keys letters = {
     {"v","w","x","y","z","Del",",","Enter"}
 };
 constexpr Keys catalog = {
-    {"factor","diff","sqrt","sin","cos","","","123"}, {}, {}, {}
+    {"factor","diff","sqrt","sin","cos","expand","","123"}, {}, {}, {}
 };
 }
 const char* Keyboard::label(int row, int col) const {

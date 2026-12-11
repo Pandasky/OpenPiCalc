@@ -4,6 +4,7 @@
 #include "worksheet.hpp"
 #include "display_pages.hpp"
 #include "memory_workload.hpp"
+#include "editor_checks.hpp"
 #include "esp_heap_caps.h"
 #include <M5GFX.h>
 #include <lgfx/v1/platforms/esp32p4/Panel_DSI.hpp>
@@ -360,6 +361,25 @@ bool measure_ui_stage(const char* name,Operation operation) {
            unsigned(external.minimum_free_bytes));
     return true;
 }
+}
+
+void touch_editor_test(bool ready) {
+    if (!ready) { puts("ERROR M2 display unavailable"); return; }
+    try {
+        if (auto issue=openpicalc::diagnostics::check_expand_recall(screen.width(),tabs_top())) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("M2EDIT expand=x^2-1");
+        if (auto issue=openpicalc::diagnostics::check_fraction_undo()) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("M2EDIT fraction=4/115");
+        puts("M2EDIT PASS");
+    } catch (const std::exception& e) {
+        printf("ERROR M2EDIT %s\n",e.what());
+    }
 }
 
 void touch_memory_test(bool ready) {
