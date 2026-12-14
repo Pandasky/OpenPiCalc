@@ -96,6 +96,7 @@ with device:
         device.write(b":editcheck\n")
         expected = (
             "OPERATORS PASS",
+            "PRODUCT RECALL PASS",
             "M2EDIT expand=x^2-1",
             "M2EDIT fraction=4/115",
             "DRAFTWRAP result=1",
@@ -110,7 +111,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "OPERATORS", "DRAFTWRAP", "M2EDIT")):
+                if line.startswith(("ERROR", "OPERATORS", "PRODUCT RECALL", "DRAFTWRAP", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")

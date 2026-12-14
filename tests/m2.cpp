@@ -150,7 +150,7 @@ void operator_display_checks() {
           "history keeps centered dots and Giac keeps ASCII multiplication");
     ed.press("+");
     auto continued=ed.draft_layout();
-    check(ed.input=="(2*x)+" && continued.marks.size()==6 && continued.marks.at(2).kind==Mark::times,
+    check(ed.input=="(2*x)+" && continued.marks.size()==6 && continued.marks.at(2).kind==Mark::dot,
           "continuing a product adds no operator slot");
 
     Editor nested;
@@ -216,9 +216,43 @@ void product_recall_checks() {
     const auto& answer=row(sheet,RowKind::answer);
     sheet.tap(ed,answer.x+2,answer.axis);
     ed.press("Enter");
-    check(ed.input=="2*x" && ed.draft_layout().marks.at(1).kind==Mark::times && ed.cursor==3,
+    check(ed.input=="2*x" && ed.draft_layout().marks.at(1).kind==Mark::dot && ed.cursor==3,
           "tap product answer into a blank draft without extra parentheses");
     product_cursor_checks(ed);
+    Editor mixed=ed;
+    type(mixed,"*3");
+    Editor simplified=mixed;
+    simplified.press("Enter");
+    simplified.press("simplify"); simplified.press("(");
+    simplified.recall(simplified.history.size()-1,true);
+    simplified.press("Enter");
+    check(simplified.result=="6*x","explicit simplify of recalled mixed product returns 6*x");
+    mixed.cursor=2;
+    mixed.press("Del"); mixed.press("*");
+    auto replaced=mixed.draft_layout();
+    check(replaced.marks.at(1).kind==Mark::times && replaced.marks.at(3).kind==Mark::times,
+          "retyping a recalled dot gives a cross");
+    mixed.press("Undo"); mixed.press("Undo");
+    mixed.press("Clear"); mixed.press("Undo");
+    auto restored=mixed.draft_layout();
+    check(mixed.cursor==2 && restored.marks.at(1).kind==Mark::dot && restored.marks.at(3).kind==Mark::times,
+          "Undo restores both product styles and the caret");
+    mixed.cursor=0;
+    mixed.press("Frac");
+    auto shifted=mixed.draft_layout();
+    check(std::any_of(shifted.marks.begin(),shifted.marks.end(),[](const Mark& m) {
+        return m.source==6 && m.kind==Mark::dot;
+    }),"template insertion shifts recalled dot");
+    mixed.press("Del");
+    auto unshifted=mixed.draft_layout();
+    check(mixed.input=="2*x*3" && unshifted.marks.at(1).kind==Mark::dot &&
+          unshifted.marks.at(3).kind==Mark::times,"template removal preserves mixed multiplication");
+    mixed.press("Clear"); type(mixed,"2*x");
+    check(mixed.draft_layout().marks.at(1).kind==Mark::times,"Clear removes dot styling");
+    mixed.press("Enter"); mixed.press("*");
+    auto next=mixed.draft_layout();
+    check(mixed.input=="(2*x)*" && next.marks.at(2).kind==Mark::dot && next.marks.at(5).kind==Mark::times,
+          "automatic answer continuation distinguishes dot from new multiplication");
     Editor power=ed;
     power.press("Power"); power.press("2"); power.press("Enter");
     check(power.result=="2*x^2","power applies to x at the end of the copied product");
@@ -721,12 +755,14 @@ void history_selection_checks() {
     check(original.select_range(ed,original.x+x.x+4,original.axis,original.x+4,original.axis),
           "drag from x back to 2");
     ed.press("Enter");
-    check(ed.input=="1/(2*x)" && ed.cursor==7 && ed.history.size()==1,
+    check(ed.input=="1/(2*x)" && ed.cursor==7 && ed.history.size()==1 &&
+          ed.draft_layout().marks.at(4).kind==Mark::dot,
           "Enter copies selected divisor, keeps grouping and does not submit");
     ed.press("Undo");
     ed.press("Up"); ed.press("Up");
     ed.press("Shift+Left"); ed.press("Shift+Left"); ed.press("Enter");
-    check(ed.input=="1/(2*x)","keyboard selection inserts the same range as touch");
+    check(ed.input=="1/(2*x)" && ed.draft_layout().marks.at(4).kind==Mark::dot,
+          "keyboard selection inserts the same range and dot as touch");
     ed.press("Up"); ed.press("Del");
     check(ed.history.empty() && !ed.selection && ed.input=="1/(2*x)","Del removes pair only");
     ed.press("Undo"); ed.press("Undo"); ed.press("Undo");
@@ -788,6 +824,8 @@ void history_selection_checks() {
 
 int main() {
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
+    const auto product_issue=openpicalc::diagnostics::check_product_recall();
+    check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
     history_selection_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
     check(!openpicalc::diagnostics::check_fraction_undo(),"shared device check restores the denominator and computes 4/115");

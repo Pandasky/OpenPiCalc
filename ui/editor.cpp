@@ -173,13 +173,13 @@ static std::string evaluation_text(const std::string& input,const std::vector<in
 Layout Editor::draft_layout(int width) const {
     auto draft=layout(input,false,32,&fraction_bars,false,width);
     for (auto& mark:draft.marks) {
-        if (mark.kind==Mark::dot) mark.kind=Mark::times;
+        if (mark.kind==Mark::dot && !recalled_dots[mark.source]) mark.kind=Mark::times;
     }
     return draft;
 }
 
 void Editor::remember_edit() {
-    SavedDraft previous{input,fraction_bars,cursor,latest_large,
+    SavedDraft previous{recalled_dots,input,fraction_bars,cursor,latest_large,
                         latest_large && !error && !result.empty() && !history.empty()};
     if (undo_steps.size()==undo_limit) undo_steps.erase(undo_steps.begin());
     undo_steps.push_back(std::move(previous));
@@ -188,6 +188,7 @@ void Editor::remember_edit() {
 void Editor::reset_draft() {
     selection.reset();
     undo_steps.clear();
+    recalled_dots.reset();
     input.clear();
     fraction_bars.clear();
     cursor=0;
@@ -196,7 +197,8 @@ void Editor::reset_draft() {
     error=false;
 }
 
-void Editor::insert_text(const std::string& text,int back,const std::vector<int>& bars) {
+void Editor::insert_text(const std::string& text,int back,const std::vector<int>& bars,
+                         size_t history_prefix) {
     const auto size=input.size()+text.size();
     if (size>limit) { result="Input limit: 128 characters"; error=true; return; }
     if (text.empty()) return;
@@ -205,6 +207,11 @@ void Editor::insert_text(const std::string& text,int back,const std::vector<int>
     fraction_bars.reserve(fraction_bars.size()+bars.size());
     remember_edit();
     input.insert(cursor,text);
+    // Move the suffix backwards so overlapping offsets keep their original style.
+    for (int i=int(size)-1;i>=cursor+int(text.size());--i)
+        recalled_dots[i]=recalled_dots[i-int(text.size())];
+    for (size_t i=0;i<text.size();++i)
+        recalled_dots[cursor+i]=i<history_prefix && text[i]=='*';
     for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(text.size());
     for (int bar:bars) fraction_bars.push_back(cursor+bar);
     cursor+=int(text.size())-back;
@@ -252,7 +259,7 @@ void Editor::insert_selection(const HistorySelection& selected) {
         if (wrapped!=copy) for (int& bar:bars) ++bar;
         copy=std::move(wrapped);
     }
-    insert_text(copy,0,bars);
+    insert_text(copy,0,bars,copy.size());
 }
 static const char* focus_missing_field(Editor& editor) {
     auto blank=editor.input.find("()");
@@ -321,6 +328,7 @@ void Editor::press(const std::string& key) {
         auto& previous=undo_steps.back();
         if (previous.resume_answer) result=history.back().answer;
         else result.clear();
+        recalled_dots=previous.recalled_dots;
         input=std::move(previous.input);
         fraction_bars=std::move(previous.fraction_bars);
         cursor=previous.cursor;
@@ -361,6 +369,7 @@ void Editor::press(const std::string& key) {
     if (key == "Clear") {
         if (!input.empty()) remember_edit();
         fraction_bars.clear();
+        recalled_dots.reset();
         input.clear();
         cursor=0;
     }
@@ -374,6 +383,9 @@ void Editor::press(const std::string& key) {
         if (removed) {
             remember_edit();
             input.swap(edited);
+            for (int i=next_cursor;i<int(input.size());++i)
+                recalled_dots[i]=recalled_dots[i+removed];
+            for (size_t i=input.size();i<edited.size();++i) recalled_dots.reset(i);
             auto erased=[&](int bar){return bar>=next_cursor && bar<next_cursor+removed;};
             fraction_bars.erase(std::remove_if(fraction_bars.begin(),fraction_bars.end(),erased),fraction_bars.end());
             for (int& bar:fraction_bars) if (bar>=next_cursor) bar-=removed;
@@ -397,11 +409,15 @@ void Editor::press(const std::string& key) {
             insert += "()";
             back = 1;
         }
+        size_t history_prefix=0;
         if (input.empty() && latest_large && !error && !result.empty() &&
-            (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power"))
-            insert = operand(history.back().answer) + insert;
+            (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power")) {
+            const auto prefix=operand(history.back().answer);
+            history_prefix=prefix.size();
+            insert=prefix+insert;
+        }
         if (key=="Frac") insert_text(insert,back,{2});
-        else insert_text(insert,back,{});
+        else insert_text(insert,back,{},history_prefix);
         return;
     }
     if (key != "Clear") latest_large = false;

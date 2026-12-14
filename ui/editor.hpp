@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bitset>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,7 +47,10 @@ struct Editor {
     void reset_draft(); // End the draft, including its undo history.
 
 private:
+    // Display only. Each bit indexes a '*' copied from history in the ASCII draft.
+    std::bitset<limit> recalled_dots;
     struct SavedDraft {
+        std::bitset<limit> recalled_dots;
         std::string input;
         std::vector<int> fraction_bars;
         int cursor;
@@ -57,7 +61,7 @@ private:
     void remember_edit();
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);
-    void insert_text(const std::string& text,int back,const std::vector<int>& bars);
+    void insert_text(const std::string& text,int back,const std::vector<int>& bars,size_t history_prefix=0);
 };
 
 struct Mark {

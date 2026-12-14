@@ -24,6 +24,28 @@ inline const char* check_draft_operators() {
     return nullptr;
 }
 
+inline const char* check_product_recall() {
+    ui::Editor editor;
+    ui::Keyboard keys;
+    for (auto key:{"2","*","x","Enter","Up","Enter"}) editor.press(key);
+    if (editor.input!="2*x" || editor.cursor!=3) return "recall product answer";
+    keys.activate(1,3,editor); // Multiply
+    keys.activate(2,2,editor); // 3
+    const auto mixed=editor.draft_layout();
+    if (editor.input!="2*x*3" || editor.cursor!=5 || mixed.marks.size()!=5 ||
+        mixed.marks[1].kind!=ui::Mark::dot || mixed.marks[3].kind!=ui::Mark::times)
+        return "recalled dot and typed cross";
+    editor.press("Enter");
+    // Giac may preserve the factor order unless simplify is requested explicitly.
+    if (editor.error || (editor.result!="2*x*3" && editor.result!="6*x"))
+        return "mixed product evaluation";
+    editor.recall(1,false);
+    const auto copied=editor.draft_layout();
+    if (copied.marks.size()!=5 || copied.marks[1].kind!=ui::Mark::dot ||
+        copied.marks[3].kind!=ui::Mark::dot) return "recall both product dots";
+    return nullptr;
+}
+
 inline const char* check_expand_recall(int width,int height) {
     ui::Editor editor;
     ui::Keyboard keys;
