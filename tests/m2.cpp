@@ -124,6 +124,45 @@ std::string letters(const Layout& math) {
     return visible;
 }
 
+void product_cursor_checks(const Editor& recalled) {
+    const auto sheet=compose(recalled,1280,300);
+    const auto& draft=row(sheet,RowKind::draft);
+    const auto& dot=draft.math.marks.at(1);
+    const int center=draft.x+dot.x+dot.w/2;
+    Keyboard keys;
+    Editor left=recalled, right=recalled;
+    check(sheet.tap(left,center-dot.w/4,draft.axis) && left.cursor==1 &&
+          sheet.tap(right,center+dot.w/4,draft.axis) && right.cursor==2,
+          "tap either half of multiplication dot to place caret before or after it");
+    Editor arrows=recalled;
+    arrows.press("Left");
+    check(arrows.cursor==right.cursor,"one Left from product end reaches position after dot");
+    arrows.press("Left");
+    check(arrows.cursor==left.cursor,"second Left reaches position before dot");
+    arrows.press("Right");
+    check(arrows.cursor==right.cursor,"Right crosses dot in a single step");
+
+    keys.activate(2,2,left); // 3
+    check(left.input=="23*x" && left.cursor==2,"insert 3 before dot to extend coefficient");
+    left.press("Enter");
+    check(left.result=="23*x","Giac evaluates insertion before dot as 23*x");
+
+    keys.activate(2,2,right);
+    check(right.input=="2*3x" && right.cursor==3,"insert 3 after dot before x");
+    right.press("Enter");
+    check(right.result=="6*x" && right.history.back().input=="2*3*x" &&
+          right.history.front().answer=="2*x","Giac evaluates insertion after dot as 6*x and preserves source");
+
+    arrows.press("Del");
+    check(arrows.input=="2x" && arrows.cursor==1,"Del after dot removes only multiplication");
+    arrows.press("Undo");
+    check(arrows.input=="2*x" && arrows.cursor==2,"Undo restores dot and caret after it");
+    arrows.press("Left"); arrows.press("Del");
+    check(arrows.input=="*x" && arrows.cursor==0,"Del before dot removes only coefficient");
+    arrows.press("Undo");
+    check(arrows.input=="2*x" && arrows.cursor==1,"Undo restores coefficient and caret before dot");
+}
+
 void product_recall_checks() {
     Editor ed;
     type(ed,"diff(x^2,x)");
@@ -135,6 +174,7 @@ void product_recall_checks() {
     ed.press("Enter");
     check(ed.input=="2*x" && ed.draft_layout().marks.at(1).kind==Mark::dot && ed.cursor==3,
           "tap product answer into a blank draft without extra parentheses");
+    product_cursor_checks(ed);
     Editor power=ed;
     power.press("Power"); power.press("2"); power.press("Enter");
     check(power.result=="2*x^2","power applies to x at the end of the copied product");
