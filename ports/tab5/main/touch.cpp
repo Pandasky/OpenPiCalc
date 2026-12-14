@@ -50,7 +50,7 @@ bool caret_in_view=false, submitted_caret_on=false;
 unsigned frames=0, paints=0;
 int64_t last_render_us=0;
 int press_x=0, press_y=0, previous_x=0, previous_y=0;
-enum class Drag { none, vertical, history_horizontal, draft_horizontal };
+enum class Drag { none, vertical, history_horizontal, draft_horizontal, selection };
 Drag drag=Drag::none;
 Keyboard keys;
 bool held=false;
@@ -68,7 +68,9 @@ void label(lgfx::LGFXBase& target,const char* text,int x,int y,float size,uint32
 void draw_layout(const Layout& view,int x,int y,uint32_t color) {
     for (const auto& mark:view.marks) {
         int px=x+mark.x, py=y+mark.y;
-        if (mark.kind==Mark::line) screen.drawLine(px,py,px+mark.w,py+mark.h,color);
+        if (mark.kind==Mark::dot)
+            screen.fillCircle(px+mark.w/2,py+mark.h/2,std::max(2,mark.font_px/10),color);
+        else if (mark.kind==Mark::line) screen.drawLine(px,py,px+mark.w,py+mark.h,color);
         else if (mark.kind==Mark::slot) screen.drawRect(px,py,mark.w,mark.h,dim);
         else {
             char glyph[]={mark.character,0};
@@ -76,6 +78,25 @@ void draw_layout(const Layout& view,int x,int y,uint32_t color) {
         }
     }
 }
+void highlight_selection(const SheetLine& line,int axis) {
+    constexpr uint32_t highlight=0x22685fu;
+    const auto& range=*editor.selection;
+    const auto& item=editor.history[range.index];
+    const auto& text=range.answer ? item.answer : item.input;
+    if (range.begin()==0 && range.end()==int(text.size())) {
+        screen.fillRoundRect(line.x-3,axis-line.math.above-2,line.math.width+6,
+                             line.math.above+line.math.below+4,4,highlight);
+        return;
+    }
+    for (const auto& mark:line.math.marks) {
+        if (mark.source<range.begin() || mark.source>=range.end()) continue;
+        if (mark.kind==Mark::letter || mark.kind==Mark::dot)
+            screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
+        else if (mark.kind==Mark::line && mark.h==0)
+            screen.fillRect(line.x+mark.x,axis+mark.y-1,mark.w,3,highlight);
+    }
+}
+
 bool paint_worksheet(PageState& page,bool show_caret) {
     bool in_view=false;
     const int w=screen.width(), h=tabs_top(), shift=retained ? scroll : 0;
@@ -95,6 +116,10 @@ bool paint_worksheet(PageState& page,bool show_caret) {
             screen.drawFastHLine(18,y,w-36,0x31454du);
         }
         if (line.kind==RowKind::message) color=0xffaa88u;
+        if (line.selected(editor)) {
+            highlight_selection(line,axis);
+            color=ink;
+        }
         // Include the caret and rounding at the right edge of scaled glyphs.
         page.ink_bounds.push_back({line.x-3,line.top+shift,line.math.width+8,line.bottom-line.top});
         if (line.kind==RowKind::draft) {
@@ -104,7 +129,7 @@ bool paint_worksheet(PageState& page,bool show_caret) {
         }
         if (line.kind!=RowKind::draft || !editor.input.empty())
             draw_layout(line.math,line.x,axis,color);
-        if (line.kind==RowKind::draft) {
+        if (line.kind==RowKind::draft && !editor.selection) {
             auto caret=line.math.caret(editor.cursor);
             int x=line.x+caret.x-2, y=axis+caret.y-caret.height/2;
             in_view=x>=0 && x<w && y<h && y+caret.height>0;
@@ -152,6 +177,13 @@ void draw_key(int row,int col) {
     bool enter=std::strcmp(key,"Enter")==0;
     screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
     int cx=x+kw/2, cy=y+kh/2;
+    if (std::strcmp(key,"*")==0) {
+        for (int offset=-1;offset<=1;++offset) {
+            screen.drawLine(cx-9,cy-9+offset,cx+9,cy+9+offset,ink);
+            screen.drawLine(cx-9,cy+9+offset,cx+9,cy-9+offset,ink);
+        }
+        return;
+    }
     if (std::strcmp(key,"Power")==0) {
         label(screen,"x",cx-15,cy-8,3,ink);
         screen.drawRect(cx+3,cy-15,13,13,ink);
@@ -284,16 +316,29 @@ static void poll_input() {
                 drag=Drag::vertical;
                 if (std::abs(dx)>std::abs(dy)) {
                     auto origin=sheet.row_at(press_y-(retained ? scroll : 0));
-                    drag=origin && origin->kind==RowKind::draft ? Drag::draft_horizontal : Drag::history_horizontal;
+                    if (origin && origin->selected(editor) && origin->contains_x(press_x))
+                        drag=Drag::selection;
+                    else
+                        drag=origin && origin->kind==RowKind::draft ? Drag::draft_horizontal : Drag::history_horizontal;
+                }
+                if (drag!=Drag::selection && editor.selection) {
+                    editor.press("Escape");
+                    dirty=true;
                 }
             }
             if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
-                slide(x-previous_x,y-previous_y);
+                if (drag==Drag::selection) {
+                    const int shift=retained ? scroll : 0;
+                    if (auto origin=sheet.row_at(press_y-shift))
+                        dirty |= origin->select_range(editor,press_x,press_y-shift,x,y-shift);
+                } else slide(x-previous_x,y-previous_y);
                 previous_x=x;
                 previous_y=y;
             }
         } else if (released && drag==Drag::none && sheet.tap(editor,press_x,press_y-(retained?scroll:0))) {
-            worksheet();
+            // Focus changes must not move a scrolled row away from the next tap.
+            if (editor.selection) dirty=true;
+            else worksheet();
         }
         return;
     }

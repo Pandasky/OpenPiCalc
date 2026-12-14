@@ -1,5 +1,7 @@
 #include "worksheet.hpp"
 #include <algorithm>
+#include <cstdlib>
+#include <limits>
 
 namespace openpicalc::ui {
 namespace {
@@ -12,7 +14,8 @@ Layout plain(const std::string& text, int size, int pan, int width) {
     int offset = std::clamp(pan, 0, std::max(0,line.width-width));
     int last = std::min(int(text.size()), (offset+width)/step+2);
     for (int i=offset/step; i<last; ++i)
-        line.marks.push_back({Mark::letter,i*step,-line.above,0,0,size,text[i]});
+        line.marks.push_back({text[i]=='*' ? Mark::dot : Mark::letter,
+                              i*step,-line.above,step,size,size,text[i],i});
     return line;
 }
 }
@@ -105,15 +108,46 @@ bool Worksheet::set_draft_pan(int offset) {
     return true;
 }
 
+bool SheetLine::selected(const Editor& editor) const {
+    return editor.selection && editor.selection->index==index &&
+           kind==(editor.selection->answer ? RowKind::answer : RowKind::expression);
+}
+
+bool SheetLine::contains_x(int px) const {
+    constexpr int padding=16;
+    return px>=x-padding && px<x+math.width+padding;
+}
+
+bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
+    if (!selected(editor) || !contains_x(x1)) return false;
+    // Use visible glyphs, including numerator and denominator on separate axes.
+    auto nearest=[&](int px,int py) {
+        int offset=-1, best=std::numeric_limits<int>::max();
+        for (const auto& mark:math.marks) {
+            if (mark.kind!=Mark::letter && mark.kind!=Mark::dot) continue;
+            int dx=px-x-mark.x-mark.w/2, dy=py-axis-mark.y-mark.h/2;
+            int distance=std::abs(dx)+3*std::abs(dy);
+            if (distance<best) { best=distance; offset=mark.source; }
+        }
+        return offset;
+    };
+    int from=nearest(x1,y1), to=nearest(x2,y2);
+    if (from<0 || to<0) return false;
+    editor.selection->anchor=from+(from>to);
+    editor.selection->focus=to+(from<=to);
+    return true;
+}
+
 bool Worksheet::tap(Editor& editor,int x,int y) const {
     const auto* line=row_at(y);
     if (!line || line->kind==RowKind::message) return false;
-    if (line->kind==RowKind::draft)
-        editor.cursor=line->math.hit(x-line->x,y-line->axis);
-    else {
-        constexpr int touch_padding=16;
-        if (x<line->x-touch_padding || x>=line->x+line->math.width+touch_padding) return false;
-        editor.recall(line->index,line->kind==RowKind::answer);
+    if (line->kind==RowKind::draft) {
+        if (editor.selection) editor.press("Escape");
+        else editor.cursor=line->math.hit(x-line->x,y-line->axis);
+    } else {
+        if (!line->contains_x(x)) return false;
+        if (line->selected(editor)) editor.press("Enter");
+        else editor.select_history(line->index,line->kind==RowKind::answer);
     }
     return true;
 }

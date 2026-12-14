@@ -104,6 +104,8 @@ bool backspace_template(std::string& text,int& cursor,const std::vector<int>& ba
 std::string_view function_before(const std::string& text,int open) {
     int i=open;
     while (i>0 && (std::isalnum(static_cast<unsigned char>(text[i-1])) || text[i-1]=='_')) --i;
+    // A numeric coefficient can precede a template before Enter expands it.
+    while (i<open && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
     auto name=std::string_view(text).substr(i,open-i);
     if (name=="diff" || unary_template(name)) return name;
     return {};
@@ -117,6 +119,43 @@ std::vector<FractionSpan> fraction_spans(const std::string& text,const std::vect
         if (begin>=0 && close>=0) spans.push_back({begin,bar,close+1});
     }
     return spans;
+}
+
+// Expand numeric coefficients only on submission. Preserve names (x2y),
+// scientific notation and offsets of structured fractions in the saved copy.
+static Calculation submitted_expression(const std::string& input,const std::vector<int>& bars) {
+    Calculation item{input,{},bars};
+    auto digit=[](char c) { return c>='0' && c<='9'; };
+    auto letter=[](char c) { return std::isalpha(static_cast<unsigned char>(c)) || c=='_'; };
+    size_t i=0;
+    while (i<input.size()) {
+        if (letter(input[i])) {
+            do { ++i; } while (i<input.size() && (letter(input[i]) || digit(input[i])));
+            continue;
+        }
+        if (!digit(input[i])) { ++i; continue; }
+        size_t start=i;
+        while (digit(input[i])) ++i;
+        if (input[i]=='.') {
+            ++i;
+            while (digit(input[i])) ++i;
+        }
+        if (input[i]=='e' || input[i]=='E') {
+            size_t exponent=i+1;
+            if (input[exponent]=='+' || input[exponent]=='-') ++exponent;
+            if (digit(input[exponent])) {
+                i=exponent;
+                while (digit(input[i])) ++i;
+            }
+        }
+        if (!letter(input[i])) continue;
+        if (i==start+1 && input[start]=='0' && (input[i]=='x' || input[i]=='b') &&
+            i+1<input.size() && std::isxdigit(static_cast<unsigned char>(input[i+1]))) continue;
+        int pos=int(i+item.input.size()-input.size());
+        item.input.insert(pos,1,'*');
+        for (int& bar:item.fraction_bars) if (bar>=pos) ++bar;
+    }
+    return item;
 }
 
 static std::string evaluation_text(const std::string& input,const std::vector<int>& bars) {
@@ -143,6 +182,7 @@ void Editor::remember_edit() {
 }
 
 void Editor::reset_draft() {
+    selection.reset();
     undo_steps.clear();
     input.clear();
     fraction_bars.clear();
@@ -169,11 +209,39 @@ void Editor::insert_text(const std::string& text,int back,const std::vector<int>
     error=false;
 }
 
-void Editor::recall(size_t index, bool answer) {
-    if (index >= history.size()) return;
-    const auto& item = history[index];
-    std::string copy=answer ? item.answer : item.input;
-    std::vector<int> bars=answer ? std::vector<int>{} : item.fraction_bars;
+void Editor::select_history(size_t index,bool answer) {
+    if (index>=history.size()) return;
+    const auto& item=history[index];
+    const auto& text=answer ? item.answer : item.input;
+    selection=HistorySelection{index,answer,0,int(text.size())};
+}
+
+void Editor::recall(size_t index,bool answer) {
+    if (index>=history.size()) return;
+    select_history(index,answer);
+    press("Enter");
+}
+
+void Editor::insert_selection(const HistorySelection& selected) {
+    const auto& item=history[selected.index];
+    const auto& source=selected.answer ? item.answer : item.input;
+    int begin=selected.begin(), end=selected.end();
+    if ((begin!=0 || end!=int(source.size())) && source.size()<=limit &&
+        source.find('(')!=std::string::npos) {
+        const std::vector<int> no_bars;
+        include_hidden_delimiters(source,selected.answer ? no_bars : item.fraction_bars,begin,end);
+    }
+    std::string copy=source.substr(begin,end-begin);
+    if ((begin!=0 || end!=int(source.size())) && !single_math_argument(copy)) {
+        result="Select a complete expression";
+        error=true;
+        return;
+    }
+    std::vector<int> bars;
+    if (!selected.answer) {
+        for (int bar:item.fraction_bars)
+            if (bar>=begin && bar<end) bars.push_back(bar-begin);
+    }
     if (copy.size()<=limit) restore_fractions(copy,bars);
     if (!input.empty() && !(empty_function_argument(input,cursor) && single_math_argument(copy))) {
         auto wrapped=operand(copy);
@@ -196,7 +264,54 @@ static const char* focus_missing_field(Editor& editor) {
     return message;
 }
 
+// Both pointer confirmation and keyboard navigation use the same history focus.
+bool Editor::history_key(const std::string& key) {
+    if (key=="Escape") {
+        selection.reset();
+        return true;
+    }
+    if (key=="Up" || key=="Down") {
+        int pos=selection ? int(selection->index)*2+selection->answer : int(history.size())*2;
+        pos+=key=="Up" ? -1 : 1;
+        if (pos>=int(history.size())*2) selection.reset();
+        else if (pos>=0) select_history(pos/2,pos%2!=0);
+        return true;
+    }
+    if (key=="Shift+Left" || key=="Shift+Right") {
+        if (selection) {
+            auto& range=*selection;
+            const auto& item=history[range.index];
+            int length=int((range.answer ? item.answer : item.input).size());
+            if (key=="Shift+Right" && range.anchor==0 && range.focus==length)
+                std::swap(range.anchor,range.focus);
+            int next=range.focus+(key=="Shift+Left" ? -1 : 1);
+            if (next>=0 && next<=length && next!=range.anchor) range.focus=next;
+        }
+        return true;
+    }
+    if (!selection) return false;
+    const auto selected=*selection;
+    selection.reset();
+    if (key=="Enter") {
+        insert_selection(selected);
+        return true;
+    }
+    if (key!="Del") return false;
+    if (selected.index+1==history.size()) {
+        // Undo of a draft must never revive a deleted answer or use its predecessor.
+        latest_large=false;
+        if (!error) result.clear();
+        for (auto& step:undo_steps) {
+            step.resume_answer=false;
+            step.latest_large=false;
+        }
+    }
+    history.erase(history.begin()+selected.index);
+    return true;
+}
+
 void Editor::press(const std::string& key) {
+    if (history_key(key)) return;
     if (key == "Undo") {
         if (!can_undo()) return;
         auto& previous=undo_steps.back();
@@ -217,9 +332,16 @@ void Editor::press(const std::string& key) {
             error=true;
             return;
         }
-        auto value = Session::current().evaluate(evaluation_text(input,fraction_bars));
+        auto item=submitted_expression(input,fraction_bars);
+        if (item.input.size()>limit) {
+            result="Input limit: 128 characters";
+            error=true;
+            return;
+        }
+        auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars));
         if (value.ok) {
-            history.push_back({input, value.text, fraction_bars});
+            item.answer=value.text;
+            history.push_back(std::move(item));
             if (history.size() > history_limit) history.pop_front();
             reset_draft();
             latest_large = true;

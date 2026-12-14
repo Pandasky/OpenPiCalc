@@ -120,8 +120,6 @@ struct Typesetter {
             const auto& right=boxes[r];
             if (c=='^') return add({power,a,b,z,left.w+right.w+2,
                 left.up+right.up+right.down-3,left.down,{l,r}});
-            if (output && c=='*' && op>a && op+1<b && s[op-1]==')' && s[op+1]=='(')
-                return join(a,b,z,{l,r});
             int sign=literal(op,op+1,z);
             return join(a,b,z,{l,sign,r});
         }
@@ -159,8 +157,8 @@ struct Typesetter {
         }
         return join(a,b,z,std::move(parts));
     }
-    void stroke(int x,int y,int dx,int dy) {
-        view.marks.push_back({Mark::line,x,y,dx,dy,0,0});
+    void stroke(int x,int y,int dx,int dy,int source) {
+        view.marks.push_back({Mark::line,x,y,dx,dy,0,0,source});
     }
     void stop(int offset,int x,int y,int z,bool tappable=true) { view.stops.push_back({offset,x,y,z,tappable}); }
     void field(const Box& box,int before,int after,int next,int x,int axis,const char* missing) {
@@ -174,7 +172,8 @@ struct Typesetter {
             if (v.a==v.b) view.marks.push_back({Mark::slot,x+2,y-v.up+3,v.w-4,v.scale-6,0,0});
             for (int i=v.a; i<v.b; ++i) {
                 stop(i,x,y,v.scale);
-                view.marks.push_back({Mark::letter,x,y-v.up,0,0,v.scale,s[i]});
+                view.marks.push_back({s[i]=='*' ? Mark::dot : Mark::letter,
+                                      x,y-v.up,advance(v.scale),v.scale,v.scale,s[i],i});
                 x+=advance(v.scale);
             }
             stop(v.b,x,y,v.scale);
@@ -199,9 +198,9 @@ struct Typesetter {
             stop(v.a,x,y,v.scale,false); stop(v.b,x+v.w,y,v.scale,false);
         } else if (v.kind==radical) {
             for (int i=v.a;i<v.a+5;++i) stop(i,x+(i-v.a)*3,y,v.scale,i==v.a);
-            stroke(x,y,4,0); stroke(x+4,y,4,v.down-1);
-            stroke(x+8,y+v.down-1,6,-v.down-v.up+2);
-            stroke(x+14,y-v.up+1,v.w-15,0);
+            stroke(x,y,4,0,v.a); stroke(x+4,y,4,v.down-1,v.a);
+            stroke(x+8,y+v.down-1,6,-v.down-v.up+2,v.a);
+            stroke(x+14,y-v.up+1,v.w-15,0,v.a);
             field(boxes[v.children[0]],v.a,v.b,v.b,x+16,y,"Fill the radicand");
             place(v.children[0],x+16,y);
             stop(v.b,x+v.w,y,v.scale);
@@ -209,7 +208,7 @@ struct Typesetter {
             const auto& left=boxes[v.children[0]];
             const auto& right=boxes[v.children[1]];
             if (v.kind==fraction) {
-                stroke(x,y,v.w-1,0);
+                stroke(x,y,v.w-1,0,left.b);
                 int lx=x+(v.w-left.w)/2, ly=y-5-left.down;
                 int rx=x+(v.w-right.w)/2, ry=y+5+right.up;
                 if (left.kind==group) {
@@ -232,6 +231,19 @@ struct Typesetter {
     }
 };
 }
+void include_hidden_delimiters(const std::string& text,const std::vector<int>& bars,
+                               int& begin,int& end) {
+    // The user selects visible glyphs. Complete only crossed template boundaries,
+    // from innermost to outermost, leaving a single selected field on its own.
+    Typesetter t{text,false,&bars,true};
+    t.parse(0,int(text.size()),32);
+    for (const auto& box:t.boxes) {
+        if (box.kind==group && begin==box.a+1 && end>=box.b) begin=box.a;
+        if ((box.kind==group || box.kind==radical) && end==box.b-1 && begin<=box.a)
+            end=box.b;
+    }
+}
+
 void restore_fractions(std::string& text,std::vector<int>& bars) {
     if (text.find('/')==std::string::npos) return;
     // Other Giac syntax (strings, lists, assignments, etc.) must round trip verbatim.

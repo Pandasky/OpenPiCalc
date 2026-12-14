@@ -50,6 +50,7 @@ void history_checks() {
     editor.press("Clear");
     const auto& restored=row(small,RowKind::expression);
     small.tap(editor,restored.x+2,restored.axis);
+    editor.press("Enter");
     check(editor.input=="(3)/(6)" && editor.history.front().answer=="1/2","tap original restores editable copy");
     tap_digit_end(editor,'6'); editor.press("Del"); editor.press("8"); editor.press("Enter");
     check(editor.result=="3/8" && editor.history.front().input=="3/6","recalculation preserves original pair");
@@ -68,6 +69,7 @@ void history_checks() {
     check(row(oldest,RowKind::expression).top==0 && oldest.scroll<100000,"vertical scroll reaches oldest expression and clamps");
     const auto& recall=row(oldest,RowKind::answer);
     oldest.tap(editor,recall.x-12,recall.axis);
+    editor.press("Enter");
     check(editor.input=="3","padded historical answer touch target");
     Editor wide;
     wide.history.push_back({"10^200",std::string("1")+std::string(200,'0')});
@@ -130,7 +132,8 @@ void product_recall_checks() {
     auto sheet=compose(ed,1280,300);
     const auto& answer=row(sheet,RowKind::answer);
     sheet.tap(ed,answer.x+2,answer.axis);
-    check(ed.input=="2*x" && letters(ed.draft_layout())=="2*x" && ed.cursor==3,
+    ed.press("Enter");
+    check(ed.input=="2*x" && ed.draft_layout().marks.at(1).kind==Mark::dot && ed.cursor==3,
           "tap product answer into a blank draft without extra parentheses");
     Editor power=ed;
     power.press("Power"); power.press("2"); power.press("Enter");
@@ -202,6 +205,8 @@ void history_hit_checks() {
           "blank space beside right-aligned history leaves draft alone");
     check(!sheet.tap(ed,1200,original.axis) && ed.input=="1/",
           "blank space beside left-aligned history leaves draft alone");
+    check(sheet.tap(ed,answer.x-12,answer.axis) && answer.selected(ed) && ed.input=="1/",
+          "first tap selects the visible history row");
     check(sheet.tap(ed,answer.x-12,answer.axis) && ed.input=="1/(2*x)",
           "tap just left of the visible answer inserts the whole divisor");
     ed.press("Undo");
@@ -209,6 +214,8 @@ void history_hit_checks() {
           "undo a recalled product without changing its history");
     auto retained=vertical_sheet(ed,1280,300);
     const auto& first=row(retained,RowKind::expression);
+    check(retained.tap(ed,first.x+first.math.width+10,first.axis) && first.selected(ed),
+          "first tap selects the visible history row");
     check(retained.tap(ed,first.x+first.math.width+10,first.axis) && ed.input=="1/(2*x)",
           "tap the padded right edge of an original in the retained sheet");
 
@@ -220,6 +227,8 @@ void history_hit_checks() {
     const int end=wide_answer.x+wide_answer.math.width;
     check(unshifted.pan_limit>0 && !shifted.tap(wide,end+16,wide_answer.axis) && wide.input.empty(),
           "blank margin past a horizontally scrolled answer ignores taps");
+    check(shifted.tap(wide,end-1,wide_answer.axis) && wide_answer.selected(wide) && wide.input.empty(),
+          "first tap selects the visible history row");
     check(shifted.tap(wide,end-1,wide_answer.axis) && wide.input==std::string(75,'4'),
           "rightmost visible digit of a scrolled answer recalls it");
 }
@@ -564,7 +573,103 @@ void draft_space_checks() {
           ed.cursor==caret.offset,"touch editing follows enlarged draft coordinates");
 }
 
+void history_selection_checks() {
+    Editor ed;
+    type(ed,"2x+3");
+    check(ed.input=="2x+3","implicit coefficient remains editable before submission");
+    ed.press("Enter");
+    check(!ed.error && ed.history.back().input=="2*x+3","implicit multiplication saved explicitly");
+    auto sheet=compose(ed,1280,300);
+    auto& original=row(sheet,RowKind::expression);
+    auto& answer=row(sheet,RowKind::answer);
+    check(original.math.marks.at(1).kind==Mark::dot,"history uses a centered dot");
+    ed.press("Up");
+    check(answer.selected(ed),"Up focuses latest answer");
+    ed.press("Up");
+    check(original.selected(ed),"Up focuses paired expression");
+    ed.press("Down");
+    check(answer.selected(ed),"Down returns to answer");
+    ed.press("Escape");
+    check(!ed.selection && !ed.can_undo(),"cancel focus keeps undo empty");
+    type(ed,"1/");
+    sheet.tap(ed,answer.x,answer.axis);
+    sheet.tap(ed,original.x,original.axis);
+    check(original.selected(ed) && ed.input=="1/","switch selection without insertion");
+    const auto& draft=row(sheet,RowKind::draft);
+    sheet.tap(ed,draft.x,draft.axis);
+    check(!ed.selection && ed.cursor==2,"tap draft cancels and preserves insertion point");
+    sheet.tap(ed,original.x,original.axis);
+    const auto& x=original.math.marks.at(2);
+    check(original.select_range(ed,original.x+x.x+4,original.axis,original.x+4,original.axis),
+          "drag from x back to 2");
+    ed.press("Enter");
+    check(ed.input=="1/(2*x)" && ed.cursor==7 && ed.history.size()==1,
+          "Enter copies selected divisor, keeps grouping and does not submit");
+    ed.press("Undo");
+    ed.press("Up"); ed.press("Up");
+    ed.press("Shift+Left"); ed.press("Shift+Left"); ed.press("Enter");
+    check(ed.input=="1/(2*x)","keyboard selection inserts the same range as touch");
+    ed.press("Up"); ed.press("Del");
+    check(ed.history.empty() && !ed.selection && ed.input=="1/(2*x)","Del removes pair only");
+    ed.press("Undo"); ed.press("Undo"); ed.press("Undo");
+    check(ed.input.empty() && ed.result.empty() && !ed.latest_large,"undo cannot revive a deleted entry");
+
+    Editor fraction;
+    fraction.press("Frac"); type(fraction,"2x"); fraction.press("Next"); type(fraction,"45");
+    fraction.press("Enter");
+    check(!fraction.error && fraction.history.back().input=="(2*x)/(45)" &&
+          fraction.history.back().fraction_bars==std::vector<int>{5},"shift fraction offsets after coefficient");
+    auto fractions=compose(fraction,1280,300);
+    const auto& frac=row(fractions,RowKind::expression);
+    fraction.press("Up"); fraction.press("Up");
+    auto left=frac.math.caret(7), right=frac.math.caret(9);
+    frac.select_range(fraction,frac.x+left.x,frac.axis+left.y,frac.x+right.x,frac.axis+right.y);
+    fraction.press("Enter");
+    check(fraction.input=="45" && fraction.fraction_bars.empty(),"select denominator alone");
+    Editor power;
+    for (auto key:{"x","Power","2","Next","+","3","Enter"}) power.press(key);
+    const auto powers=compose(power,1280,300);
+    const auto& source=row(powers,RowKind::expression);
+    power.press("Up"); power.press("Up");
+    auto exponent=source.math.caret(3);
+    source.select_range(power,source.x,source.axis,source.x+exponent.x+4,source.axis+exponent.y);
+    power.press("Enter");
+    check(power.input=="x^(2)" && !power.error,"include hidden closing parenthesis of selected power");
+
+    Editor mixed;
+    for (auto key:{"Frac","3","Next","4","Next","+","5","Enter"}) mixed.press(key);
+    const auto mixed_sheet=compose(mixed,1280,300);
+    const auto& first=row(mixed_sheet,RowKind::expression);
+    mixed.press("Up"); mixed.press("Up");
+    auto num=first.math.caret(1), den=first.math.caret(5);
+    first.select_range(mixed,first.x+num.x,first.axis+num.y,first.x+den.x+10,first.axis+den.y);
+    mixed.press("Enter");
+    check(mixed.input=="(3)/(4)" && mixed.fraction_bars==std::vector<int>{3},
+          "selected fraction includes both hidden delimiters and editable bar");
+    mixed.press("Enter");
+    check(mixed.result=="3/4","selected fraction still evaluates exactly");
+    mixed.press("Up"); mixed.press("Up"); mixed.press("Up"); mixed.press("Del");
+    check(mixed.history.size()==1 && mixed.history.front().answer=="3/4" && mixed.result=="3/4",
+          "deleting older history preserves latest answer");
+
+    Editor names;
+    type(names,"x2y+1e-3"); names.press("Enter");
+    check(!names.error && names.history.back().input=="x2y+1e-3","preserve names and scientific notation");
+    Editor implicit;
+    type(implicit,"diff(2x,x)"); implicit.press("Enter");
+    check(implicit.result=="2","Giac evaluates implicit multiplication inside derivative");
+    implicit.press("2"); implicit.press("sqrt"); implicit.press("9"); implicit.press("Next");
+    check(implicit.cursor==int(implicit.input.size()),"numeric coefficient preserves template navigation");
+    implicit.press("Enter");
+    check(implicit.result=="6","coefficient before a square root");
+    Editor boundary;
+    type(boundary,std::string(127,'1')+"x"); boundary.press("Enter");
+    check(boundary.error && boundary.input.size()==128 && boundary.history.empty(),
+          "coefficient expansion over the limit preserves the original draft");
+}
+
 int main() {
+    history_selection_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
     check(!openpicalc::diagnostics::check_fraction_undo(),"shared device check restores the denominator and computes 4/115");
     Editor direct_expand;
@@ -665,7 +770,7 @@ int main() {
     auto product=layout(menu.result,true);
     std::string glyphs;
     for (auto m:product.marks) if (m.kind==Mark::letter) glyphs+=m.character;
-    check(glyphs=="(x-1)(x+1)","factored display");
+    check(glyphs=="(x-1)(x+1)" && product.marks.at(5).kind==Mark::dot,"centered dot between factors");
     Editor frac;
     frac.press("Frac"); frac.press("2");
     auto slots=frac.draft_layout();

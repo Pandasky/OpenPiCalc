@@ -4,6 +4,7 @@
 #include <string_view>
 #include <vector>
 #include <deque>
+#include <optional>
 
 namespace openpicalc::ui {
 
@@ -18,10 +19,20 @@ std::string_view function_before(const std::string& text,int open);
 
 struct Layout;
 struct Calculation { std::string input, answer; std::vector<int> fraction_bars; };
+struct HistorySelection {
+    size_t index;
+    bool answer;
+    int anchor, focus; // Half-open range in the original expression or answer.
+    int begin() const { return anchor<focus ? anchor : focus; }
+    int end() const { return anchor<focus ? focus : anchor; }
+};
+
 struct Editor {
     static constexpr int limit = 128;
     static constexpr size_t history_limit = 32;
     std::deque<Calculation> history;
+    std::optional<HistorySelection> selection;
+    void select_history(size_t index, bool answer);
     bool latest_large = false;
     std::string input;
     std::vector<int> fraction_bars; // Slash offsets inserted by the Frac key.
@@ -44,13 +55,16 @@ private:
     static constexpr size_t undo_limit = 8;
     std::vector<SavedDraft> undo_steps;
     void remember_edit();
+    bool history_key(const std::string& key);
+    void insert_selection(const HistorySelection& selected);
     void insert_text(const std::string& text,int back,const std::vector<int>& bars);
 };
 
 struct Mark {
-    enum Kind { letter, line, slot } kind;
+    enum Kind { letter, dot, line, slot } kind;
     int x, y, w, h, font_px;
     char character;
+    int source = -1;
 };
 
 struct Stop { int offset, x, y, height; bool tappable; };
@@ -73,6 +87,8 @@ struct Layout {
 
 // Convert the history typesetter's fractions into editable Frac fields.
 void restore_fractions(std::string& text,std::vector<int>& bars);
+void include_hidden_delimiters(const std::string& text,const std::vector<int>& bars,
+                               int& begin,int& end);
 
 // Coordinates are relative to the left edge and the expression's math axis.
 Layout layout(const std::string& text, bool result = false, int font_px = 32,

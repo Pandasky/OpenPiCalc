@@ -24,12 +24,16 @@ inline const char* check_expand_recall(int width,int height) {
     if (sheet.tap(editor,24,answer->axis) || editor.input!="expand()" || editor.cursor!=7)
         return "blank history touch";
     auto tap_answer=[&] { return sheet.tap(editor,answer->x+answer->math.width/2,answer->axis); };
-    if (!tap_answer() || editor.input!="expand((x-1)*(x+1))" || editor.cursor!=int(editor.input.size())-1)
+    if (!tap_answer() || !answer->selected(editor) || editor.input!="expand()" || editor.cursor!=7)
+        return "select without insertion";
+    if (!tap_answer() || editor.selection || editor.input!="expand((x-1)*(x+1))" || editor.cursor!=int(editor.input.size())-1)
         return "recall factor answer";
     keys.activate(3,6,editor); // Undo
     if (editor.input!="expand()" || editor.cursor!=7 || editor.history.size()!=1)
         return "undo recalled answer";
     if (!tap_answer()) return "repeat recall";
+    keys.activate(3,7,editor); // Confirm the selection without submitting.
+    if (editor.input!="expand((x-1)*(x+1))" || editor.history.size()!=1) return "confirm selection";
     keys.activate(3,7,editor); // Enter
     if (editor.error || editor.result!="x^2-1" || editor.history.size()!=2 || editor.can_undo())
         return "expanded result";

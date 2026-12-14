@@ -9,6 +9,9 @@ struct SheetLine {
     size_t index;
     Layout math;
     int x, axis, top, bottom;
+    bool selected(const Editor& editor) const;
+    bool contains_x(int px) const;
+    bool select_range(Editor& editor,int x1,int y1,int x2,int y2) const;
 };
 struct Worksheet {
     std::vector<SheetLine> lines;
