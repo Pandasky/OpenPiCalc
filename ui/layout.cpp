@@ -157,6 +157,67 @@ struct Typesetter {
         }
         return join(a,b,z,std::move(parts));
     }
+    void collect_parts(int id,std::vector<int>& parts) const {
+        const auto& box=boxes[id];
+        if (box.kind==sequence) {
+            for (int child:box.children) collect_parts(child,parts);
+        } else parts.push_back(id);
+    }
+
+    void wrap(int id,int width,int size) {
+        std::vector<int> parts;
+        collect_parts(id,parts);
+        // Keep templates intact. If a template alone exceeds the viewport, expose
+        // the source delimiters so even its interior can be read and edited.
+        const bool linear=std::any_of(parts.begin(),parts.end(),[&](int part) {
+            return boxes[part].w>width;
+        });
+        if (linear) {
+            if (!output) {
+                place(id,0,0);
+                view.stops.clear();
+                view.marks.clear();
+            }
+            parts.clear();
+            for (int i=0;i<int(s.size());++i) parts.push_back(literal(i,i+1,size));
+        }
+        view.width=width;
+        for (size_t start=0;start<parts.size();) {
+            size_t end=start, split=start;
+            int used=0;
+            while (end<parts.size()) {
+                const auto& box=boxes[parts[end]];
+                if (end!=start && used+box.w>width) break;
+                if (end>start && box.kind==glyphs && box.a<box.b &&
+                    std::string_view("+-*/=,").find(s[box.a])!=std::string_view::npos)
+                    split=end;
+                used+=box.w;
+                ++end;
+            }
+            if (end<parts.size() && split>start) end=split;
+            int w=0, up=0, down=0;
+            for (size_t i=start;i<end;++i) {
+                const auto& box=boxes[parts[i]];
+                w+=box.w;
+                up=std::max(up,box.up);
+                down=std::max(down,box.down);
+            }
+            const int axis=start==0 ? 0 : view.below+8+up;
+            if (start==0) view.above=up;
+            view.below=axis+down;
+            int x=output ? width-w : 0;
+            view.rows.push_back({x,axis-up,w,axis+down,boxes[parts[start]].a,boxes[parts[end-1]].b});
+            for (size_t i=start;i<end;++i) {
+                place(parts[i],x,axis);
+                x+=boxes[parts[i]].w;
+            }
+            start=end;
+        }
+        if (linear) {
+            // Retain field navigation, with the visible delimiters marking the fields.
+            for (auto& f:view.fields) f.width=0;
+        }
+    }
     void stroke(int x,int y,int dx,int dy,int source) {
         view.marks.push_back({Mark::line,x,y,dx,dy,0,0,source});
     }
@@ -272,9 +333,14 @@ void restore_fractions(std::string& text,std::vector<int>& bars) {
     }
     text.swap(draft);
 }
-Layout layout(const std::string& text,bool result,int font_px,const std::vector<int>* fraction_bars,bool stack_linear) {
+Layout layout(const std::string& text,bool result,int font_px,const std::vector<int>* fraction_bars,
+              bool stack_linear,int max_width) {
     Typesetter t{text,result,fraction_bars,stack_linear};
     int id=t.parse(0,int(text.size()),font_px);
+    if (max_width>0 && t.boxes[id].w>max_width) {
+        t.wrap(id,max_width,font_px);
+        return std::move(t.view);
+    }
     t.place(id,0,0);
     t.view.width=t.boxes[id].w;
     t.view.above=t.boxes[id].up;
@@ -305,10 +371,17 @@ int Layout::move(int offset,const std::string& key) const {
         if (it->after==offset) return it->end;
     return std::max(0,offset-1);
 }
+const MathRow* Layout::row_at(int y) const {
+    if (rows.empty()) return nullptr;
+    for (const auto& row:rows) if (y<row.bottom+4) return &row;
+    return &rows.back();
+}
 int Layout::hit(int x,int y) const {
+    const auto* row=row_at(y);
     int best=std::numeric_limits<int>::max(), offset=0;
     for (const auto& stop:stops) {
         if (!stop.tappable) continue;
+        if (row && (stop.y<row->top || stop.y>=row->bottom)) continue;
         int dx=x-stop.x, dy=y-stop.y;
         int score=std::abs(dx)+3*std::abs(dy);
         if (score<best) { best=score; offset=stop.offset; }

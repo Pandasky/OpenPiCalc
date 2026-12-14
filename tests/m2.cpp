@@ -37,7 +37,7 @@ void history_checks() {
     const auto& expr=row(fresh,RowKind::expression);
     const auto& answer=row(fresh,RowKind::answer);
     check(editor.input.empty() && editor.latest_large && editor.history.size()==1,"Enter commits one immutable pair and opens a draft");
-    check(expr.x==24 && expr.bottom<=answer.top && answer.x+answer.math.width==1256,"left input with right answer on next line");
+    check(expr.x==24 && expr.axis==answer.axis && answer.x+answer.math.width==1256,"short fractions share one axis at opposite margins");
     check(answer.math.marks.back().font_px==32,"newest answer stays large");
     editor.press("Enter"); editor.press("Right");
     check(editor.latest_large && editor.history.size()==1,"empty Enter and navigation preserve display size");
@@ -73,11 +73,24 @@ void history_checks() {
     check(editor.input=="3","padded historical answer touch target");
     Editor wide;
     wide.history.push_back({"10^200",std::string("1")+std::string(200,'0')});
-    auto wide_start=compose(wide,1280,300);
-    auto wide_end=compose(wide,1280,300,0,wide_start.pan_limit);
-    const auto& end=row(wide_end,RowKind::answer);
-    check(wide_start.pan_limit>0 && end.x+end.math.width==1256 &&
-          end.math.marks.back().character=='0',"horizontal pan reveals end of a long answer");
+    auto large=compose(wide,1280,300);
+    const auto& full=row(large,RowKind::answer);
+    int visible=0;
+    for (const auto& part:full.math.rows) {
+        check(part.begin==visible && part.end>part.begin && part.x+part.width==1232,
+              "large answer rows are contiguous and aligned at the right");
+        visible=part.end;
+    }
+    check(visible==201 && full.math.rows.size()==4 && full.math.marks.empty(),
+          "all 201 digits are laid out without a glyph allocation per character");
+    const auto& tail=full.math.rows.back();
+    check(large.tap(wide,1250,full.axis+tail.top+6) && full.selected(wide),
+          "select the last row of a large answer");
+    full.select_range(wide,full.x+tail.x,full.axis+tail.top+6,
+                      full.x+tail.x+30,full.axis+tail.top+6);
+    wide.press("Enter");
+    check(wide.input=="00","copy part of the final row of a large integer");
+    wide.press("Clear");
     wide.press("7"); wide.recall(0,true);
     check(wide.error && wide.input=="7" && wide.cursor==1,"oversize recall preserves draft and cursor");
 }
@@ -241,10 +254,10 @@ void history_hit_checks() {
     auto sheet=compose(ed,1280,300);
     const auto& answer=row(sheet,RowKind::answer);
     const auto& original=row(sheet,RowKind::expression);
-    check(!sheet.tap(ed,40,answer.axis) && ed.input=="1/" && ed.cursor==2,
-          "blank space beside right-aligned history leaves draft alone");
-    check(!sheet.tap(ed,1200,original.axis) && ed.input=="1/",
-          "blank space beside left-aligned history leaves draft alone");
+    check(original.axis==answer.axis && sheet.row_at(40,answer.axis)==&original &&
+          sheet.row_at(1200,original.axis)==&answer,"same-row hits distinguish original and answer");
+    check(!sheet.tap(ed,640,answer.axis) && ed.input=="1/" && ed.cursor==2,
+          "empty space between same-row items preserves the draft");
     check(sheet.tap(ed,answer.x-12,answer.axis) && answer.selected(ed) && ed.input=="1/",
           "first tap selects the visible history row");
     check(sheet.tap(ed,answer.x-12,answer.axis) && ed.input=="1/(2*x)",
@@ -261,16 +274,16 @@ void history_hit_checks() {
 
     Editor wide;
     wide.history.push_back({"1",std::string(75,'4'),{}});
-    auto unshifted=compose(wide,1280,300);
-    auto shifted=compose(wide,1280,300,0,unshifted.pan_limit);
-    const auto& wide_answer=row(shifted,RowKind::answer);
-    const int end=wide_answer.x+wide_answer.math.width;
-    check(unshifted.pan_limit>0 && !shifted.tap(wide,end+16,wide_answer.axis) && wide.input.empty(),
-          "blank margin past a horizontally scrolled answer ignores taps");
-    check(shifted.tap(wide,end-1,wide_answer.axis) && wide_answer.selected(wide) && wide.input.empty(),
-          "first tap selects the visible history row");
-    check(shifted.tap(wide,end-1,wide_answer.axis) && wide.input==std::string(75,'4'),
-          "rightmost visible digit of a scrolled answer recalls it");
+    auto wrapped=compose(wide,1280,300);
+    const auto& wide_answer=row(wrapped,RowKind::answer);
+    const auto& tail=wide_answer.math.rows.back();
+    const int y=wide_answer.axis+tail.top+5;
+    check(wide_answer.math.rows.size()==2 && !wrapped.tap(wide,30,y) && wide.input.empty(),
+          "empty space before the short final row ignores taps");
+    check(wrapped.tap(wide,1255,y) && wide_answer.selected(wide) && wide.input.empty(),
+          "tap on the continuation selects the whole answer");
+    check(wrapped.tap(wide,1255,y) && wide.input==std::string(75,'4'),
+          "confirm on a continuation to recall the full answer");
 }
 
 void draft_undo_checks() {
@@ -534,49 +547,83 @@ void missing_field_checks() {
           "unlocated Giac error preserves original draft, cursor and history");
 }
 
-void draft_pan_checks() {
-    check(!openpicalc::diagnostics::check_long_draft(1280,300),"swipe to edit the beginning of an exact 61-digit answer");
+void wrapping_checks() {
+    check(!openpicalc::diagnostics::check_long_draft(1280,300),"edit the beginning of a wrapped 61-digit answer");
     Editor ed;
-    ed.history.push_back({"10^80",std::string(81,'1'),{}});
+    ed.history.push_back({"x^2","1/2",{}});
+    auto short_sheet=compose(ed,1280,300);
+    const auto& lhs=row(short_sheet,RowKind::expression);
+    const auto& rhs=row(short_sheet,RowKind::answer);
+    check(lhs.top==rhs.top && lhs.bottom==rhs.bottom && lhs.axis==rhs.axis &&
+          lhs.axis-lhs.math.above>=lhs.top && rhs.axis+rhs.math.below<=rhs.bottom,
+          "unequal powers and fractions share an axis with sufficient height");
+    int fit=2*Worksheet::margin+lhs.math.width+rhs.math.width+2*SheetLine::padding+8;
+    auto exact=compose(ed,fit,300);
+    check(row(exact,RowKind::expression).axis==row(exact,RowKind::answer).axis,
+          "fit on the same row at the available width boundary");
+    auto tight=compose(ed,fit-1,300);
+    check(row(tight,RowKind::expression).bottom==row(tight,RowKind::answer).top &&
+          row(tight,RowKind::answer).x+rhs.math.width==fit-1-Worksheet::margin,
+          "move the complete answer below when the pair no longer fits");
+
     for (auto key:{"Frac","9","Next","5","Next"}) ed.press(key);
     for (int i=0;i<30;++i) type(ed,"+1");
-    auto sheet=compose(ed,1280,300,0,80);
+    auto sheet=compose(ed,1280,300);
     const auto& draft=row(sheet,RowKind::draft);
-    const int answer_x=row(sheet,RowKind::answer).x;
-    const int last_cursor=ed.cursor;
-    check(sheet.draft_pan_limit>100 && sheet.draft_pan==sheet.draft_pan_limit,"typing follows the end of a wide draft");
-    check(sheet.row_at(draft.axis)==&draft && sheet.row_at(row(sheet,RowKind::answer).axis)->kind==RowKind::answer,
-          "identify draft and history by drag origin");
-    sheet.set_draft_pan(96);
-    check(draft.x==24-96 && row(sheet,RowKind::answer).x==answer_x && ed.cursor==last_cursor,
-          "draft pan shifts only the draft and leaves the caret in place");
-    auto retained=vertical_sheet(ed,1280,300,80);
-    retained.set_draft_pan(sheet.draft_pan);
-    check(row(retained,RowKind::draft).x==draft.x,"vertical scroll keeps the draft offset");
-    sheet.set_draft_pan(-1000);
-    check(!sheet.set_draft_pan(-1) && draft.x==24,"dragging past the left end clamps at the beginning");
-    auto five=draft.math.caret(6); // (9)/(5) just before the closing parenthesis
+    check(draft.math.rows.size()==2 && draft.math.caret(ed.cursor).y>0 &&
+          draft.math.caret(6).y>0 && draft.math.fields.size()==2,
+          "fraction stays editable while following terms wrap");
+    auto five=draft.math.caret(6);
     check(sheet.tap(ed,draft.x+five.x,draft.axis+five.y) && ed.cursor==6,
-          "tap the denominator after panning back to a fraction");
+          "tap denominator on first line of a wrapped formula");
     ed.press("Del"); ed.press("3"); ed.press("Enter");
-    check(ed.result=="33","panned denominator edit evaluates 9/3 plus thirty ones");
+    check(ed.result=="33","wrapped denominator edit evaluates 9/3 plus thirty ones");
 
     Editor number;
     number.press(std::string(90,'7'));
     auto narrow=compose(number,320,180);
-    narrow.set_draft_pan(300);
     const auto& digits=row(narrow,RowKind::draft);
-    narrow.tap(number,140,digits.axis);
-    number.press("1");
-    auto after=compose(number,320,180,0,0,narrow.draft_pan);
-    check(after.draft_pan==300,"typing at a visible middle position keeps it on screen");
-    after.set_draft_pan(100000);
-    check(after.draft_pan==after.draft_pan_limit && !after.set_draft_pan(100000),"clamp at the last digit");
+    auto last=digits.math.caret(number.cursor);
+    check(digits.math.rows.size()==9 && digits.axis+last.y+last.height/2<=180,
+          "follow the final caret below a screenful of wrapped input");
+    number.cursor=0;
+    auto first=compose(number,320,180);
+    const auto& first_line=row(first,RowKind::draft);
+    check(first_line.axis>=16 && first.scroll>0,"moving to the start reveals the first line");
+    auto retained=vertical_sheet(number,320,180);
+    check(first_line.axis==row(retained,RowKind::draft).axis+first.scroll &&
+          first.scroll<=retained.scroll_limit,"retained scroll starts at the same wrapped position");
+    const auto& second=first_line.math.rows.at(1);
+    first.tap(number,first_line.x+24,first_line.axis+second.top+16);
+    check(number.cursor==12,"tap second line maps to original source offset");
+    number.press("3");
+    check(number.input.at(12)=='3' && number.cursor==13,"edit the second line in place");
     number.press("Undo");
-    check(number.input==std::string(90,'7'),"panning and tapping consume no undo steps");
-    number.press("Clear"); number.press("3");
-    auto short_draft=compose(number,320,180,0,0,after.draft_pan);
-    check(short_draft.draft_pan==0 && !short_draft.set_draft_pan(80),"short or cleared draft starts at left margin");
+    check(number.input==std::string(90,'7') && number.cursor==12,"undo restores the wrapped caret");
+
+    Editor long_pair;
+    long_pair.history.push_back({std::string(85,'8'),std::string(85,'8'),{}});
+    auto both=compose(long_pair,1280,300);
+    const auto& input=row(both,RowKind::expression);
+    const auto& answer=row(both,RowKind::answer);
+    check(input.math.rows.size()==2 && answer.math.rows.size()==2 && input.bottom<=answer.top,
+          "long input and output use separate sets of lines");
+    const auto& first_digit=input.math.marks.at(60);
+    const auto& last_digit=input.math.marks.at(63);
+    both.tap(long_pair,input.x+first_digit.x,input.axis);
+    input.select_range(long_pair,input.x+first_digit.x+5,input.axis,
+                       input.x+last_digit.x+5,input.axis+last_digit.y+10);
+    long_pair.press("Enter");
+    check(long_pair.input=="8888","selection crosses a wrapped line boundary");
+
+    Editor root;
+    root.press("sqrt"); root.press(std::string(60,'4'));
+    auto root_sheet=compose(root,1280,300);
+    const auto& root_view=row(root_sheet,RowKind::draft).math;
+    check(root_view.rows.size()>1 && letters(root_view)==root.input &&
+          root_view.field_at(root.cursor),"oversized radical exposes all source characters and retains its field");
+    root.press("Next");
+    check(root.cursor==int(root.input.size()),"exit a wrapped radical");
 }
 
 void draft_space_checks() {
@@ -588,7 +635,7 @@ void draft_space_checks() {
             auto caret=draft.math.caret(ed.cursor);
             check(draft.bottom-draft.top==84 && draft.axis-draft.top==42 &&
                   draft.bottom-draft.axis-caret.height/2==26,"center short draft with 26px below the caret");
-            if (count>=2) check(draft.bottom==300 &&
+            if (count>=2) check((count==2 ? draft.bottom<300 : draft.bottom==300) &&
                 row(sheet,RowKind::answer,count-2).math.caret(0).height==26,
                 "full history reserves bottom draft space at compact history size");
         }
@@ -731,7 +778,7 @@ int main() {
     function_field_checks();
     missing_field_checks();
     draft_space_checks();
-    draft_pan_checks();
+    wrapping_checks();
     product_recall_checks();
     argument_recall_checks();
     history_hit_checks();

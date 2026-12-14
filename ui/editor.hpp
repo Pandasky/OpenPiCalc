@@ -37,7 +37,7 @@ struct Editor {
     std::string input;
     std::vector<int> fraction_bars; // Slash offsets inserted by the Frac key.
     int cursor = 0;
-    Layout draft_layout() const;
+    Layout draft_layout(int width=0) const;
     std::string result;
     bool error = false;
     void press(const std::string& key);
@@ -74,7 +74,14 @@ struct Field {
     int x, axis, width, above, below;
     const char* missing;
 };
+// Coordinates relative to the first math axis. Source ranges are half-open.
+struct MathRow {
+    int x, top, width, bottom, begin, end;
+};
 struct Layout {
+    std::vector<MathRow> rows; // Empty for an ordinary single-line formula.
+    int plain_size=0; // Long text is drawn directly from the source, one visible row at a time.
+    const MathRow* row_at(int y) const;
     std::vector<Mark> marks;
     std::vector<Stop> stops;
     std::vector<Field> fields;
@@ -92,5 +99,6 @@ void include_hidden_delimiters(const std::string& text,const std::vector<int>& b
 
 // Coordinates are relative to the left edge and the expression's math axis.
 Layout layout(const std::string& text, bool result = false, int font_px = 32,
-              const std::vector<int>* fraction_bars = nullptr,bool stack_linear = false);
+              const std::vector<int>* fraction_bars = nullptr,bool stack_linear = false,
+              int max_width=0);
 }

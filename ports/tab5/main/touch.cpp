@@ -43,14 +43,14 @@ struct PageState {
 PageState pages[3];
 Editor editor;
 Worksheet sheet;
-int pan=0, scroll=0;
+int scroll=0;
 bool retained=false, dirty=true;
 CaretBlink blink;
 bool caret_in_view=false, submitted_caret_on=false;
 unsigned frames=0, paints=0;
 int64_t last_render_us=0;
 int press_x=0, press_y=0, previous_x=0, previous_y=0;
-enum class Drag { none, vertical, history_horizontal, draft_horizontal, selection };
+enum class Drag { none, vertical, ignored, selection };
 Drag drag=Drag::none;
 Keyboard keys;
 bool held=false;
@@ -78,12 +78,46 @@ void draw_layout(const Layout& view,int x,int y,uint32_t color) {
         }
     }
 }
+void draw_plain(const SheetLine& line,int axis,uint32_t color) {
+    const auto& text=line.kind==RowKind::message ? editor.result : editor.history[line.index].answer;
+    const int size=line.math.plain_size, step=(6*size+4)/8;
+    for (const auto& row:line.math.rows) {
+        if (axis+row.bottom<=0) continue;
+        if (axis+row.top>=tabs_top()) break;
+        int x=line.x+row.x, y=axis+row.top;
+        for (int i=row.begin;i<row.end;++i,x+=step) {
+            if (text[i]=='*') screen.fillCircle(x+step/2,y+size/2,std::max(2,size/10),color);
+            else {
+                char glyph[]={text[i],0};
+                label(screen,glyph,x,y,size/8.0f,color);
+            }
+        }
+    }
+}
+
 void highlight_selection(const SheetLine& line,int axis) {
     constexpr uint32_t highlight=0x22685fu;
     const auto& range=*editor.selection;
     const auto& item=editor.history[range.index];
     const auto& text=range.answer ? item.answer : item.input;
-    if (range.begin()==0 && range.end()==int(text.size())) {
+    const bool whole=range.begin()==0 && range.end()==int(text.size());
+    if (!line.math.rows.empty() && (whole || line.math.plain_size)) {
+        for (const auto& row:line.math.rows) {
+            if (axis+row.bottom<=0) continue;
+            if (axis+row.top>=tabs_top()) break;
+            int x=line.x+row.x, width=row.width;
+            if (!whole) {
+                int begin=std::max(row.begin,range.begin()), end=std::min(row.end,range.end());
+                if (end<=begin) continue;
+                int step=(6*line.math.plain_size+4)/8;
+                x+=(begin-row.begin)*step;
+                width=(end-begin)*step;
+            }
+            screen.fillRoundRect(x-3,axis+row.top-2,width+6,row.bottom-row.top+4,4,highlight);
+        }
+        return;
+    }
+    if (whole) {
         screen.fillRoundRect(line.x-3,axis-line.math.above-2,line.math.width+6,
                              line.math.above+line.math.below+4,4,highlight);
         return;
@@ -123,11 +157,12 @@ bool paint_worksheet(PageState& page,bool show_caret) {
         // Include the caret and rounding at the right edge of scaled glyphs.
         page.ink_bounds.push_back({line.x-3,line.top+shift,line.math.width+8,line.bottom-line.top});
         if (line.kind==RowKind::draft) {
-            if (const auto* field=line.math.field_at(editor.cursor))
+            if (const auto* field=line.math.field_at(editor.cursor); field && field->width>0)
                 screen.fillRoundRect(line.x+field->x-2,axis+field->axis-field->above-1,
                                      field->width+4,field->above+field->below+2,3,0x25453fu);
         }
-        if (line.kind!=RowKind::draft || !editor.input.empty())
+        if (line.math.plain_size) draw_plain(line,axis,color);
+        else if (line.kind!=RowKind::draft || !editor.input.empty())
             draw_layout(line.math,line.x,axis,color);
         if (line.kind==RowKind::draft && !editor.selection) {
             auto caret=line.math.caret(editor.cursor);
@@ -139,34 +174,21 @@ bool paint_worksheet(PageState& page,bool show_caret) {
     screen.clearClipRect();
     return in_view;
 }
-void worksheet(int requested_scroll=0,int requested_pan=0) {
-    sheet=compose(editor,screen.width(),tabs_top(),requested_scroll,requested_pan,sheet.draft_pan);
+void worksheet() {
+    sheet=compose(editor,screen.width(),tabs_top());
     retained=false;
-    pan=std::clamp(requested_pan,0,sheet.pan_limit);
     scroll=sheet.scroll;
     dirty=true;
 }
-void slide(int dx,int dy) {
-    if (drag==Drag::vertical && dy) {
-        if (!retained) {
-            int draft_pan=sheet.draft_pan;
-            sheet=vertical_sheet(editor,screen.width(),tabs_top(),pan);
-            sheet.set_draft_pan(draft_pan);
-            retained=true;
-        }
-        int next=std::clamp(scroll+dy,0,sheet.scroll_limit);
-        dirty |= next!=scroll;
-        scroll=next;
-    } else if (drag==Drag::draft_horizontal && dx) {
-        dirty |= sheet.set_draft_pan(sheet.draft_pan-dx);
-    } else if (drag==Drag::history_horizontal && dx) {
-        int next=std::clamp(pan-dx,0,sheet.pan_limit);
-        if (pan!=next) {
-            int draft_pan=sheet.draft_pan;
-            worksheet(scroll,next);
-            sheet.set_draft_pan(draft_pan);
-        }
+void slide(int dy) {
+    if (!dy) return;
+    if (!retained) {
+        sheet=vertical_sheet(editor,screen.width(),tabs_top());
+        retained=true;
     }
+    int next=std::clamp(scroll+dy,0,sheet.scroll_limit);
+    dirty |= next!=scroll;
+    scroll=next;
 }
 void draw_key(int row,int col) {
     int top=keyboard_top(), w=screen.width(), h=screen.height()-top;
@@ -291,11 +313,11 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=%d render_us=%lld caret=%s paints=%u\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
-           editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,pan,
+           editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,
            static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints);
 }
 static void poll_input() {
@@ -315,11 +337,8 @@ static void poll_input() {
             if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8) {
                 drag=Drag::vertical;
                 if (std::abs(dx)>std::abs(dy)) {
-                    auto origin=sheet.row_at(press_y-(retained ? scroll : 0));
-                    if (origin && origin->selected(editor) && origin->contains_x(press_x))
-                        drag=Drag::selection;
-                    else
-                        drag=origin && origin->kind==RowKind::draft ? Drag::draft_horizontal : Drag::history_horizontal;
+                    auto origin=sheet.row_at(press_x,press_y-(retained ? scroll : 0));
+                    drag=origin && origin->selected(editor) ? Drag::selection : Drag::ignored;
                 }
                 if (drag!=Drag::selection && editor.selection) {
                     editor.press("Escape");
@@ -329,9 +348,9 @@ static void poll_input() {
             if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
                 if (drag==Drag::selection) {
                     const int shift=retained ? scroll : 0;
-                    if (auto origin=sheet.row_at(press_y-shift))
+                    if (auto origin=sheet.row_at(press_x,press_y-shift))
                         dirty |= origin->select_range(editor,press_x,press_y-shift,x,y-shift);
-                } else slide(x-previous_x,y-previous_y);
+                } else if (drag==Drag::vertical) slide(y-previous_y);
                 previous_x=x;
                 previous_y=y;
             }
@@ -381,10 +400,9 @@ void touch_scroll_test(bool ready) {
     } catch (const std::bad_alloc&) { puts("ERROR benchmark allocation"); return; }
     std::swap(editor,fixture);
     std::swap(sheet,trial);
-    const int saved_scroll=scroll, saved_pan=pan;
+    const int saved_scroll=scroll;
     const bool saved_retained=retained;
     retained=true;
-    pan=0;
     int count=0;
     int64_t sum=0, peak=0, started=0;
     const int64_t deadline=esp_timer_get_time()+5000000;
@@ -404,7 +422,6 @@ void touch_scroll_test(bool ready) {
     std::swap(editor,fixture);
     std::swap(sheet,trial);
     scroll=saved_scroll;
-    pan=saved_pan;
     retained=saved_retained;
     dirty=true;
     if (count!=51) { printf("ERROR scroll benchmark completed %d/51\n",count); return; }
@@ -467,7 +484,7 @@ void touch_editor_test(bool ready) {
             printf("ERROR M2EDIT %s\n",issue);
             return;
         }
-        puts("DRAFTPAN result=1");
+        puts("DRAFTWRAP result=1");
         puts("M2EDIT PASS");
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());
@@ -487,10 +504,10 @@ void touch_memory_test(bool ready) {
            measure_ui_stage("full",[] { return openpicalc::diagnostics::fill_history(editor,redraw_test_draft); }) &&
            measure_ui_stage("scroll",[] {
                drag=Drag::vertical;
-               slide(0,screen.height());
+               slide(screen.height());
                if (!retained || scroll<=0) return false;
                submit_test_frame();
-               slide(0,-scroll);
+               slide(-scroll);
                submit_test_frame();
                return retained && scroll==0;
            }) &&

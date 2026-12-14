@@ -170,8 +170,8 @@ static std::string evaluation_text(const std::string& input,const std::vector<in
     return text;
 }
 
-Layout Editor::draft_layout() const {
-    return layout(input,false,32,&fraction_bars);
+Layout Editor::draft_layout(int width) const {
+    return layout(input,false,32,&fraction_bars,false,width);
 }
 
 void Editor::remember_edit() {

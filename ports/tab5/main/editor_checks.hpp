@@ -21,7 +21,10 @@ inline const char* check_expand_recall(int width,int height) {
         return line.kind==ui::RowKind::answer;
     });
     if (answer==sheet.lines.end()) return "missing history row";
-    if (sheet.tap(editor,24,answer->axis) || editor.input!="expand()" || editor.cursor!=7)
+    const auto* original=sheet.row_at(24,answer->axis);
+    if (!original || original->kind!=ui::RowKind::expression || original->axis!=answer->axis)
+        return "expected same-row input and answer";
+    if (sheet.tap(editor,width/2,answer->axis) || editor.input!="expand()" || editor.cursor!=7)
         return "blank history touch";
     auto tap_answer=[&] { return sheet.tap(editor,answer->x+answer->math.width/2,answer->axis); };
     if (!tap_answer() || !answer->selected(editor) || editor.input!="expand()" || editor.cursor!=7)
@@ -44,17 +47,32 @@ inline const char* check_long_draft(int width,int height) {
     ui::Editor editor;
     for (auto key:{"1","0","Power","6","0","Enter"}) editor.press(key);
     if (editor.error || editor.result!="1"+std::string(60,'0')) return "exact long integer";
-    editor.recall(0,true);
+    {
+        const auto fresh=ui::compose(editor,width,height);
+        const auto answer=std::find_if(fresh.lines.begin(),fresh.lines.end(),[](const auto& line) {
+            return line.kind==ui::RowKind::answer;
+        });
+        if (answer==fresh.lines.end() || answer->math.rows.size()<2 ||
+            answer->math.rows.back().end!=61) return "incomplete wrapped answer";
+        const auto& tail=answer->math.rows.back();
+        if (!fresh.tap(editor,answer->x+tail.x+4,answer->axis+tail.top+8) ||
+            !answer->selected(editor)) return "select continuation";
+        editor.press("Enter");
+        if (editor.input!=editor.history.front().answer) return "recall continuation";
+    }
     editor.press("+");
     editor.press("1");
     auto sheet=ui::compose(editor,width,height);
     auto draft=std::find_if(sheet.lines.begin(),sheet.lines.end(),[](const auto& line) {
         return line.kind==ui::RowKind::draft;
     });
-    if (draft==sheet.lines.end() || draft->x>=0) return "draft did not overflow";
-    const int cursor=editor.cursor;
-    if (!sheet.set_draft_pan(0) || editor.cursor!=cursor || draft->x<0)
-        return "pan to leading digit without moving caret";
+    if (draft==sheet.lines.end() || draft->math.rows.size()<2 ||
+        draft->math.caret(editor.cursor).y<=0) return "draft did not wrap";
+    auto result=std::find_if(sheet.lines.begin(),sheet.lines.end(),[](const auto& line) {
+        return line.kind==ui::RowKind::answer;
+    });
+    if (result==sheet.lines.end() || result->math.marks.size()!=61 ||
+        result->math.marks.back().source!=60) return "incomplete compact answer";
     if (!sheet.tap(editor,draft->x,draft->axis) || editor.cursor!=0) return "tap before leading digit";
     for (auto key:{"0","*","Enter"}) editor.press(key);
     if (editor.error || editor.result!="1") return "evaluate corrected long draft";
