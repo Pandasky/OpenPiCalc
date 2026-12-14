@@ -107,21 +107,21 @@ struct Typesetter {
         if (op>=0) {
             char c=s[op];
             if (c=='/' && stack_linear) return make_fraction(a,op,b,z);
-            if (c=='/') {
-                std::vector<int> parts;
-                if (a<op) parts.push_back(parse(a,op,z));
-                parts.push_back(literal(op,op+1,z));
-                if (op+1<b) parts.push_back(parse(op+1,b,z));
-                return join(a,b,z,std::move(parts));
+            if (c=='^') {
+                int l=parse(a,op,z);
+                int r=parse(op+1,b,std::max(20,z-8),true);
+                const auto& left=boxes[l];
+                const auto& right=boxes[r];
+                return add({power,a,b,z,left.w+right.w+2,
+                    left.up+right.up+right.down-3,left.down,{l,r}});
             }
-            int l=parse(a,op,z);
-            int r=parse(op+1,b,c=='^' ? std::max(20,z-8) : z,c=='^');
-            const auto& left=boxes[l];
-            const auto& right=boxes[r];
-            if (c=='^') return add({power,a,b,z,left.w+right.w+2,
-                left.up+right.up+right.down-3,left.down,{l,r}});
-            int sign=literal(op,op+1,z);
-            return join(a,b,z,{l,sign,r});
+            // A missing operand in a linear expression is just a caret position.
+            // Only templates create empty fields with a visible slot.
+            std::vector<int> parts;
+            if (a<op) parts.push_back(parse(a,op,z));
+            parts.push_back(literal(op,op+1,z));
+            if (op+1<b) parts.push_back(parse(op+1,b,z));
+            return join(a,b,z,std::move(parts));
         }
         std::vector<int> parts;
         for (int i=a; i<b;) {

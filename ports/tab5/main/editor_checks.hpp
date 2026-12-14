@@ -6,6 +6,24 @@
 
 namespace openpicalc::diagnostics {
 // Use fresh drafts and the same keyboard, worksheet coordinates and Giac session as the UI.
+inline const char* check_draft_operators() {
+    ui::Keyboard keys;
+    for (int row:{1,2,3}) { // Multiply, subtract and add on the numeric keyboard.
+        ui::Editor editor;
+        editor.press("2");
+        keys.activate(row,3,editor);
+        const auto draft=editor.draft_layout();
+        if (draft.marks.size()!=2 || draft.marks.back().kind==ui::Mark::slot)
+            return "unexpected box after operator";
+        if (row==1 && draft.marks.back().kind!=ui::Mark::times) return "draft multiplication sign";
+        if (draft.caret(editor.cursor).x!=draft.width) return "caret after operator";
+        editor.press("3");
+        editor.press("Del");
+        if (editor.draft_layout().marks.size()!=2) return "box after deleting operand";
+    }
+    return nullptr;
+}
+
 inline const char* check_expand_recall(int width,int height) {
     ui::Editor editor;
     ui::Keyboard keys;

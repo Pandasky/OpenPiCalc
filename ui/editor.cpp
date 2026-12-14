@@ -171,7 +171,11 @@ static std::string evaluation_text(const std::string& input,const std::vector<in
 }
 
 Layout Editor::draft_layout(int width) const {
-    return layout(input,false,32,&fraction_bars,false,width);
+    auto draft=layout(input,false,32,&fraction_bars,false,width);
+    for (auto& mark:draft.marks) {
+        if (mark.kind==Mark::dot) mark.kind=Mark::times;
+    }
+    return draft;
 }
 
 void Editor::remember_edit() {

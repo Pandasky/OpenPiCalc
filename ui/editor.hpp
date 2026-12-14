@@ -61,7 +61,7 @@ private:
 };
 
 struct Mark {
-    enum Kind { letter, dot, line, slot } kind;
+    enum Kind { letter, dot, times, line, slot } kind;
     int x, y, w, h, font_px;
     char character;
     int source = -1;

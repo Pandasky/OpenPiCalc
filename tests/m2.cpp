@@ -137,43 +137,74 @@ std::string letters(const Layout& math) {
     return visible;
 }
 
+void operator_display_checks() {
+    Editor ed;
+    type(ed,"2*x");
+    const auto input=ed.draft_layout();
+    check(input.marks.at(1).kind==Mark::times && input.marks.at(1).source==1,
+          "explicit multiplication uses a cross in the draft");
+    ed.press("Enter");
+    const auto sheet=compose(ed,1280,300);
+    check(row(sheet,RowKind::expression).math.marks.at(1).kind==Mark::dot &&
+          row(sheet,RowKind::answer).math.marks.at(1).kind==Mark::dot && ed.result=="2*x",
+          "history keeps centered dots and Giac keeps ASCII multiplication");
+    ed.press("+");
+    auto continued=ed.draft_layout();
+    check(ed.input=="(2*x)+" && continued.marks.size()==6 && continued.marks.at(2).kind==Mark::times,
+          "continuing a product adds no operator slot");
+
+    Editor nested;
+    nested.press("Frac"); type(nested,"2-");
+    const auto fraction=nested.draft_layout();
+    int slots=0;
+    for (const auto& mark:fraction.marks) if (mark.kind==Mark::slot) ++slots;
+    check(slots==1 && fraction.fields.size()==2,"only the empty denominator has a template slot");
+    Editor edge;
+    edge.press(std::string(50,'1')); edge.press("*");
+    const auto exact=edge.draft_layout(1232);
+    check(exact.rows.empty() && exact.width==1224 && exact.caret(edge.cursor).x==1224,
+          "operator at right edge does not wrap an empty slot");
+    edge.press("2");
+    check(edge.draft_layout(1232).rows.size()==2,"real operand triggers wrapping");
+}
+
 void product_cursor_checks(const Editor& recalled) {
     const auto sheet=compose(recalled,1280,300);
     const auto& draft=row(sheet,RowKind::draft);
-    const auto& dot=draft.math.marks.at(1);
-    const int center=draft.x+dot.x+dot.w/2;
+    const auto& sign=draft.math.marks.at(1);
+    const int center=draft.x+sign.x+sign.w/2;
     Keyboard keys;
     Editor left=recalled, right=recalled;
-    check(sheet.tap(left,center-dot.w/4,draft.axis) && left.cursor==1 &&
-          sheet.tap(right,center+dot.w/4,draft.axis) && right.cursor==2,
-          "tap either half of multiplication dot to place caret before or after it");
+    check(sheet.tap(left,center-sign.w/4,draft.axis) && left.cursor==1 &&
+          sheet.tap(right,center+sign.w/4,draft.axis) && right.cursor==2,
+          "tap either half of multiplication sign to place caret before or after it");
     Editor arrows=recalled;
     arrows.press("Left");
-    check(arrows.cursor==right.cursor,"one Left from product end reaches position after dot");
+    check(arrows.cursor==right.cursor,"one Left from product end reaches position after sign");
     arrows.press("Left");
-    check(arrows.cursor==left.cursor,"second Left reaches position before dot");
+    check(arrows.cursor==left.cursor,"second Left reaches position before sign");
     arrows.press("Right");
-    check(arrows.cursor==right.cursor,"Right crosses dot in a single step");
+    check(arrows.cursor==right.cursor,"Right crosses sign in a single step");
 
     keys.activate(2,2,left); // 3
-    check(left.input=="23*x" && left.cursor==2,"insert 3 before dot to extend coefficient");
+    check(left.input=="23*x" && left.cursor==2,"insert 3 before sign to extend coefficient");
     left.press("Enter");
-    check(left.result=="23*x","Giac evaluates insertion before dot as 23*x");
+    check(left.result=="23*x","Giac evaluates insertion before sign as 23*x");
 
     keys.activate(2,2,right);
-    check(right.input=="2*3x" && right.cursor==3,"insert 3 after dot before x");
+    check(right.input=="2*3x" && right.cursor==3,"insert 3 after sign before x");
     right.press("Enter");
     check(right.result=="6*x" && right.history.back().input=="2*3*x" &&
-          right.history.front().answer=="2*x","Giac evaluates insertion after dot as 6*x and preserves source");
+          right.history.front().answer=="2*x","Giac evaluates insertion after sign as 6*x and preserves source");
 
     arrows.press("Del");
-    check(arrows.input=="2x" && arrows.cursor==1,"Del after dot removes only multiplication");
+    check(arrows.input=="2x" && arrows.cursor==1,"Del after sign removes only multiplication");
     arrows.press("Undo");
-    check(arrows.input=="2*x" && arrows.cursor==2,"Undo restores dot and caret after it");
+    check(arrows.input=="2*x" && arrows.cursor==2,"Undo restores sign and caret after it");
     arrows.press("Left"); arrows.press("Del");
-    check(arrows.input=="*x" && arrows.cursor==0,"Del before dot removes only coefficient");
+    check(arrows.input=="*x" && arrows.cursor==0,"Del before sign removes only coefficient");
     arrows.press("Undo");
-    check(arrows.input=="2*x" && arrows.cursor==1,"Undo restores coefficient and caret before dot");
+    check(arrows.input=="2*x" && arrows.cursor==1,"Undo restores coefficient and caret before sign");
 }
 
 void product_recall_checks() {
@@ -185,7 +216,7 @@ void product_recall_checks() {
     const auto& answer=row(sheet,RowKind::answer);
     sheet.tap(ed,answer.x+2,answer.axis);
     ed.press("Enter");
-    check(ed.input=="2*x" && ed.draft_layout().marks.at(1).kind==Mark::dot && ed.cursor==3,
+    check(ed.input=="2*x" && ed.draft_layout().marks.at(1).kind==Mark::times && ed.cursor==3,
           "tap product answer into a blank draft without extra parentheses");
     product_cursor_checks(ed);
     Editor power=ed;
@@ -756,6 +787,7 @@ void history_selection_checks() {
 }
 
 int main() {
+    check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
     history_selection_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
     check(!openpicalc::diagnostics::check_fraction_undo(),"shared device check restores the denominator and computes 4/115");
@@ -779,6 +811,7 @@ int main() {
     missing_field_checks();
     draft_space_checks();
     wrapping_checks();
+    operator_display_checks();
     product_recall_checks();
     argument_recall_checks();
     history_hit_checks();

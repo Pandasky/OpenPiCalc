@@ -65,10 +65,18 @@ void label(lgfx::LGFXBase& target,const char* text,int x,int y,float size,uint32
     target.setTextColor(color);
     target.drawString(text,x,y);
 }
+void draw_times(int cx,int cy,int radius,uint32_t color) {
+    for (int offset=-1;offset<=1;++offset) {
+        screen.drawLine(cx-radius,cy-radius+offset,cx+radius,cy+radius+offset,color);
+        screen.drawLine(cx-radius,cy+radius+offset,cx+radius,cy-radius+offset,color);
+    }
+}
 void draw_layout(const Layout& view,int x,int y,uint32_t color) {
     for (const auto& mark:view.marks) {
         int px=x+mark.x, py=y+mark.y;
-        if (mark.kind==Mark::dot)
+        if (mark.kind==Mark::times)
+            draw_times(px+mark.w/2,py+mark.h/2,mark.font_px/5,color);
+        else if (mark.kind==Mark::dot)
             screen.fillCircle(px+mark.w/2,py+mark.h/2,std::max(2,mark.font_px/10),color);
         else if (mark.kind==Mark::line) screen.drawLine(px,py,px+mark.w,py+mark.h,color);
         else if (mark.kind==Mark::slot) screen.drawRect(px,py,mark.w,mark.h,dim);
@@ -200,10 +208,7 @@ void draw_key(int row,int col) {
     screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
     int cx=x+kw/2, cy=y+kh/2;
     if (std::strcmp(key,"*")==0) {
-        for (int offset=-1;offset<=1;++offset) {
-            screen.drawLine(cx-9,cy-9+offset,cx+9,cy+9+offset,ink);
-            screen.drawLine(cx-9,cy+9+offset,cx+9,cy-9+offset,ink);
-        }
+        draw_times(cx,cy,9,ink);
         return;
     }
     if (std::strcmp(key,"Power")==0) {
@@ -470,6 +475,11 @@ bool measure_ui_stage(const char* name,Operation operation) {
 void touch_editor_test(bool ready) {
     if (!ready) { puts("ERROR M2 display unavailable"); return; }
     try {
+        if (auto issue=openpicalc::diagnostics::check_draft_operators()) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("OPERATORS PASS");
         if (auto issue=openpicalc::diagnostics::check_expand_recall(screen.width(),tabs_top())) {
             printf("ERROR M2EDIT %s\n",issue);
             return;

@@ -94,7 +94,13 @@ with device:
         raise SystemExit("Timed out waiting for M2 memory report")
     if args.editor_test:
         device.write(b":editcheck\n")
-        expected = ("M2EDIT expand=x^2-1", "M2EDIT fraction=4/115", "M2EDIT PASS")
+        expected = (
+            "OPERATORS PASS",
+            "M2EDIT expand=x^2-1",
+            "M2EDIT fraction=4/115",
+            "DRAFTWRAP result=1",
+            "M2EDIT PASS",
+        )
         deadline = time.monotonic() + 15
         for event in expected:
             while time.monotonic() < deadline:
@@ -104,7 +110,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "M2EDIT")):
+                if line.startswith(("ERROR", "OPERATORS", "DRAFTWRAP", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")
