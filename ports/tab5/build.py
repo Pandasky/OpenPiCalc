@@ -47,6 +47,14 @@ env["PATH"] += os.pathsep + os.pathsep.join(map(str, [
 cmake = shutil.which("cmake", path=env["PATH"])
 if not cmake:
     raise SystemExit("Open the ESP-IDF v5.4.2 terminal; cmake was not found")
+# Existing IDF build trees keep the old zero-size exception pool even
+# after sdkconfig.defaults changes. Migrate only that generated default.
+config = build / "sdkconfig-m2"
+if config.is_file():
+    data = config.read_bytes()
+    key = b"CONFIG_COMPILER_CXX_EXCEPTIONS_EMG_POOL_SIZE="
+    if key+b"0" in data.splitlines():
+        config.write_bytes(data.replace(key+b"0", key+b"1024"))
 subprocess.run([cmake, "-S", project, "-B", build, "-G", "Ninja", "-DIDF_TARGET=esp32p4",
-                f"-DPYTHON={python}", f"-DSDKCONFIG={build / 'sdkconfig-m2'}"], env=env, check=True)
+                f"-DPYTHON={python}", f"-DSDKCONFIG={config}"], env=env, check=True)
 subprocess.run([cmake, "--build", build, "--parallel", "6"], env=env, check=True)

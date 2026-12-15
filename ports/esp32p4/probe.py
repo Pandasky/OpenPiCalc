@@ -1,5 +1,6 @@
 """Cross-compile selected Giac sources. Run with Python 3.11+ from any directory."""
 import hashlib
+import giac_memory
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -66,6 +67,7 @@ def prepare():
         assert data.count(original) == 1
         data = data.replace(original, b"int threads=1;")
     global_cc.write_bytes(data)
+    giac_memory.patch_giac(SRC)
     # Report the original input (owned by the caller throughout yyparse).
     lexer = SRC / "input_lexer.ll"
     data = lexer.read_bytes()
@@ -98,6 +100,7 @@ def generate_parser():
     subprocess.run([tools / "win_bison.exe", "-p", "giac_yy", "--defines=input_parser.h",
                     "-o", "input_parser.cc", "input_parser.yy"], cwd=SRC, check=True)
     subprocess.run([tools / "win_flex.exe", "input_lexer.ll"], cwd=SRC, check=True)
+    giac_memory.patch_flex(SRC)
 
 
 def main():

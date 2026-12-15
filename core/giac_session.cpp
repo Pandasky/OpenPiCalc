@@ -1,5 +1,7 @@
 #include "session.hpp"
+#include <new>
 #include <stdexcept>
+#include <utility>
 
 #ifdef OPENPICALC_RAW_GIAC
 // Only the reference executables use the C ABI alone (including the legacy DLL).
@@ -12,6 +14,7 @@ extern "C" const char* caseval(const char*);
 #include "gen.h"
 #include "usual.h"
 #include "prog.h"
+extern "C" int openpicalc_take_bf_failure(void);
 
 namespace {
 using giac::caseval;
@@ -74,48 +77,69 @@ void Session::set_angle(Angle unit) {
 #endif
 
 Result Session::evaluate(const std::string& expression) {
-    if (expression.empty() || expression.find('\0') != std::string::npos)
-        return {false, "invalid input"};
-    // This reserved caseval request returns a binary context pointer.
-    if (expression == "caseval contextptr")
-        return {false, "reserved Giac request"};
 #ifndef OPENPICALC_RAW_GIAC
-    // gen.cc exposes this non-evaluating context query. Special commands can
-    // return without adding history, so never infer the input from stale entries.
-    const auto* ctx=reinterpret_cast<const giac::context*>(caseval("caseval contextptr"));
-    const auto before=giac::history_out(ctx).size();
+    const giac::context* ctx=nullptr;
+    std::size_t input_count=0, output_count=0;
 #endif
-    const char* raw = caseval(expression.c_str());
+    try {
+        if (expression.empty() || expression.find('\0') != std::string::npos)
+            return {false, "invalid input"};
+        // This reserved caseval request returns a binary context pointer.
+        if (expression == "caseval contextptr")
+            return {false, "reserved Giac request"};
 #ifndef OPENPICALC_RAW_GIAC
-    // Snapshot the change before eviction. At steady state both sizes stay at 32.
-    auto& inputs=giac::history_in(ctx);
-    auto& outputs=giac::history_out(ctx);
-    const bool appended=outputs.size()==before+1 && inputs.size()==outputs.size();
-    trim_history(inputs);
-    trim_history(outputs);
+        // gen.cc exposes this non-evaluating context query. Special commands can
+        // return without adding history, so never infer the input from stale entries.
+        openpicalc_take_bf_failure();
+        ctx=reinterpret_cast<const giac::context*>(caseval("caseval contextptr"));
+        input_count=giac::history_in(ctx).size();
+        output_count=giac::history_out(ctx).size();
 #endif
-    if (!raw)
-        return {false, "no result"};
-    std::string text(raw);
+        const char* raw = caseval(expression.c_str());
 #ifndef OPENPICALC_RAW_GIAC
-    if (appended &&
-        outputs.back().type==giac::_SYMB && polynomial(inputs.back(),*ctx) &&
-        polynomial(outputs.back(),*ctx)) {
-        // Operate on the evaluated value, never evaluate the user's input twice.
-        // Keep the original history entry and let ans() see the displayed value.
-        try {
-            const auto grouped=(*giac::at_regrouper)(outputs.back(),ctx);
-            if (polynomial(grouped,*ctx) && !giac::is_undef(grouped)) {
-                auto formatted=grouped.print(ctx);
-                outputs.back()=grouped;
-                text.swap(formatted);
+        // Snapshot the change before eviction. At steady state both sizes stay at 32.
+        auto& inputs=giac::history_in(ctx);
+        auto& outputs=giac::history_out(ctx);
+        if (openpicalc_take_bf_failure()) throw std::bad_alloc();
+        const bool appended=outputs.size()==output_count+1 && inputs.size()==outputs.size();
+#endif
+        std::string text(raw ? raw : "no result");
+#ifndef OPENPICALC_RAW_GIAC
+        if (raw && appended &&
+            outputs.back().type==giac::_SYMB && polynomial(inputs.back(),*ctx) &&
+            polynomial(outputs.back(),*ctx)) {
+            // Operate on the evaluated value, never evaluate the user's input twice.
+            // Keep the original history entry and let ans() see the displayed value.
+            try {
+                const auto grouped=(*giac::at_regrouper)(outputs.back(),ctx);
+                if (polynomial(grouped,*ctx) && !giac::is_undef(grouped)) {
+                    auto formatted=grouped.print(ctx);
+                    outputs.back()=grouped;
+                    text.swap(formatted);
+                }
+            } catch (const std::runtime_error&) {
+                // Giac rejected the optional rewrite. Keep the valid original result.
             }
-        } catch (const std::runtime_error&) {
-            // Giac rejected the optional rewrite. Keep the valid original result.
         }
-    }
+        // Finish all allocating work before evicting the oldest successful pair.
+        if (openpicalc_take_bf_failure()) throw std::bad_alloc();
+        trim_history(inputs);
+        trim_history(outputs);
 #endif
-    // Out-of-window history lookups return a diagnostic string, not an answer.
-    return {text != "undef" && text.rfind("GIAC_ERROR:",0)!=0, text};
+        const bool ok=raw && text != "undef" && text.rfind("GIAC_ERROR:",0)!=0;
+        return {ok, std::move(text)};
+    } catch (const std::bad_alloc&) {
+#ifndef OPENPICALC_RAW_GIAC
+        // caseval appends input before evaluation and output before printing.
+        // Only discard additions. Do not replay commands or reset the context.
+        if (ctx) {
+            auto& inputs=giac::history_in(ctx);
+            auto& outputs=giac::history_out(ctx);
+            if (inputs.size()>input_count) inputs.resize(input_count);
+            if (outputs.size()>output_count) outputs.resize(output_count);
+        }
+#endif
+        return Result::no_memory();
+    }
 }
 }

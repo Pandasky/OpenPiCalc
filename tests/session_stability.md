@@ -129,8 +129,46 @@ task_wdt: CPU 0: main
 
 连续查询期间，观察空草稿光标是否闪烁，也可点按几个数字再删除，查看 `taps`、`frames` 与 `caret_changes` 是否随操作变化。脚本只输出计数与时间，不记录草稿内容。`max_gap_ms` 包含主机调度、USB 往返和脚本自身的等待时间。串口无告警、日志中的计数变化和实际触摸感受要分别记录。
 
+## 单题内存错误恢复
+
+### 目标与范围
+
+用户在草稿中用 Frac 输入 1/3，按 Next 退出分母，再接上 `+1/6`。光标停在最后的 6 后面。Tab5 的 Enter 和 A164 的 Enter 提交同一条草稿。若本题的分配请求失败，显示 `out of memory`，不向工作表写入错误答案。可退格修改、撤销、重做或重试。测试要求随后在同一会话算出精确值 `1/2`。
+
+OpenPiCalc 在发生可恢复的内存错误时保留本题，允许用户继续修改。
+
+### 哪些失败可以恢复
+
+- [Giac 构建补丁](../ports/esp32p4/giac_memory.py)只作用于固定版本的构建副本。Flex 分配失败时抛出 `std::bad_alloc`，清理部分创建的扫描器。解析中断时释放扫描器并恢复虚数单位解析设置。Giac 内联向量扩容成功后才把存储切换到指针形式。
+- [libbf 适配器](../ports/esp32p4/bf_runtime.c)记录非零大小的分配失败。C++ 层检查数值转文本的空指针，求值接口也会拦截已报告的失败。C 分配器内部不抛异常。
+- [单会话适配器](../core/giac_session.cpp)在构造结果文本后才淘汰旧历史。捕获分配异常时，丢弃本次调用追加的输入和输出。已经执行的赋值、函数定义等副作用可能保留。若求值已经成功，仅屏幕记录或排版失败，Giac 的最近答案也可能已经更新。系统不会自动重算。
+- [Tab5 配置](../ports/tab5/sdkconfig.defaults)为 [ESP-IDF C++ 异常](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32p4/api-reference/kconfig.html#config-compiler-cxx-exceptions-emg-pool-size)预留 1,024 B。构建脚本也会更新旧构建目录中的零值。排版失败时释放行、命中区和绘制缓存，保留编辑器。点提示重画只重建显示数据。
+
+### 电脑与板端测试
+
+2026-12-15，Windows 源码版 Giac 通过 `tests/m2.py --oom-test`。逐次拒绝扫描器前四处分配、内联向量扩容、求值、格式化、libbf 分配和草稿准备。32 对历史填满时，检查失败前后的首尾对象以及 `ans()`、变量和函数。重复拒绝 256 次扫描器分配后，仍能取得上一题的 `1/2`。C++ 分配计数只覆盖测试进程中的普通 new，不能据此排除 C 堆泄漏。
+
+构建前先重编两端内核。板端最后一条命令仅在本版固件启动且工作表为空时运行，若有草稿、记录或待撤销修改，诊断会拒绝启动。
+
+```powershell
+& C:/Espressif/tools/python/python.exe ports/esp32p4/build_core.py both
+& C:/Espressif/tools/python/python.exe tests/m2.py --oom-test
+& C:/Espressif/tools/python/python.exe ports/tab5/build.py
+& C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/tab5_ui_status.py COM7 --oom-test
+```
+
+板端命令 `:oomtest` 只限制扫描器的一次分配，分别覆盖前四处申请。每轮结束后恢复正常分配，屏幕依次短暂显示错误和成功答案，串口预期输出如下。
+
+```text
+OOM error [out of memory]
+OOM retry [1/2]
+OOM PASS
+```
+
+测试会清掉自己创建的工作表记录，Giac 的最近答案变为 `1/2`。受控测试没有耗尽整机堆，不能证明持续缺少内存、栈溢出、所有上游 C 调用及复杂程序的异常均可恢复。ESP32-P4 镜像已构建并校验，本版尚待真机验证。
+
 ## 尚待验证
 
 - 在真机手动滚动到满 100 条记录的工作表顶部，点选仍可见的最早一题并调回改算。另行验收 A164 的接入、横屏触摸和拔出恢复。
 - 在连续查询期间手动输入和删除数字，检查是否漏按、重复输入或出现明显延迟。另测耗时较长的单次 Giac 求值。
-- 在真机补测跨历史淘汰后的变量、函数和最近答案引用。内存耗尽恢复与历史归档仍需单独验证。
+- 在真机补测跨历史淘汰后的变量、函数和最近答案引用。板端分配失败恢复与历史归档仍需单独验证。

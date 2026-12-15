@@ -6,6 +6,7 @@
 #include "display_pages.hpp"
 #include "caret_blink.hpp"
 #include "memory_workload.hpp"
+#include "memory_checks.hpp"
 #include "editor_checks.hpp"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
@@ -81,6 +82,7 @@ Editor editor;
 Worksheet sheet;
 int scroll=0;
 bool retained=false, dirty=true;
+bool layout_unavailable=false;
 CaretBlink blink;
 bool caret_in_view=false, submitted_caret_on=false;
 unsigned frames=0, paints=0;
@@ -181,6 +183,12 @@ bool paint_worksheet(PageState& page,bool show_caret) {
     if (!page.initialized) screen.fillRect(0,top,w,h,bg);
     else for (const auto& r:page.ink_bounds) screen.fillRect(r.x,r.y,r.w,r.h,bg);
     page.ink_bounds.clear();
+    if (layout_unavailable) {
+        label(screen,"Out of memory",24,top+30,3,0xffaa88u);
+        label(screen,"Tap here to redraw",24,top+78,3,ink);
+        screen.clearClipRect();
+        return false;
+    }
     for (const auto& line : sheet.lines) {
         if (line.bottom+shift+2<top || line.top+shift>=top+h) continue;
         const int axis=line.axis+shift;
@@ -227,6 +235,11 @@ void worksheet() {
         sheet=compose(editor,screen.width(),h);
         retained=false;
         scroll=sheet.scroll;
+    }
+    if (layout_unavailable) {
+        // Clear the fixed warning on all three pages on their next use.
+        for (auto& page:pages) page.initialized=false;
+        layout_unavailable=false;
     }
     dirty=true;
 }
@@ -507,6 +520,13 @@ static void poll_input() {
         }
     }
     if (view().paper().contains(press_x,press_y)) {
+        if (layout_unavailable) {
+            if (pressed) {
+                wait_release=true;
+                worksheet(); // Never repeat the calculation on a redraw.
+            }
+            return;
+        }
         if (down && !pressed) {
             int dx=x-press_x, dy=y-press_y;
             if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8) {
@@ -547,7 +567,18 @@ void touch_poll() {
         present();
     } catch (const std::bad_alloc&) {
         screen.clearClipRect();
-        puts("ERROR worksheet out of memory");
+        // Old line indices may no longer refer to the same history rows.
+        // Release disposable layout data, keeping the editor and DMA schedule.
+        sheet=Worksheet{};
+        for (auto& page:pages) page=PageState{};
+        retained=false;
+        scroll=0;
+        toolbar={};
+        drag=Drag::none;
+        wait_release=held;
+        dirty=true;
+        if (!layout_unavailable) puts("ERROR worksheet out of memory");
+        layout_unavailable=true;
     }
 }
 
@@ -690,6 +721,40 @@ void touch_editor_test(bool ready) {
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());
     }
+}
+
+void touch_oom_test(bool ready) {
+    if (!ready || held || toolbar.open() || layout_unavailable || editor.error ||
+        !editor.history.empty() || !editor.input.empty() || editor.can_undo() || editor.can_redo()) {
+        puts("ERROR OOM requires an empty, idle worksheet");
+        return;
+    }
+    // Only the test's own rows can exist here. The fault is disarmed before
+    // rendering, sleeping or reading another command. No global heap pressure.
+    const char* issue=nullptr;
+    try {
+        issue=openpicalc::diagnostics::check_memory_recovery(editor,[] {
+            redraw_test_draft();
+            printf("OOM %s [%s]\n",editor.error ? "error" : "retry",editor.result.c_str());
+            vTaskDelay(pdMS_TO_TICKS(1200));
+        });
+    } catch (const std::exception&) {
+        issue="diagnostic exception";
+    }
+    editor.history.clear();
+    editor.reset_draft();
+    sheet=Worksheet{};
+    retained=false;
+    scroll=0;
+    dirty=true;
+    wait_release=true;
+    try {
+        redraw_test_draft();
+    } catch (const std::exception&) {
+        issue="redraw";
+    }
+    if (issue) printf("ERROR OOM %s\n",issue);
+    else puts("OOM PASS");
 }
 
 void touch_memory_test(bool ready) {

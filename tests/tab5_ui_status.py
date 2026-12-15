@@ -14,6 +14,8 @@ mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
 mode.add_argument("--caret-test", action="store_true",
                   help="Observe four idle caret transitions with the insertion point in view")
+mode.add_argument("--oom-test", action="store_true",
+                  help="Test four scanner allocation failures on an empty worksheet and retry")
 mode.add_argument("--editor-test", action="store_true",
                   help="Run the editing checks built into the connected firmware")
 mode.add_argument("--scroll-test", action="store_true",
@@ -92,9 +94,9 @@ with device:
                         raise SystemExit(f"Inconsistent heap counters: {line}")
                 samples.append(dict(stage=stage, history=history, **values))
         raise SystemExit("Timed out waiting for M2 memory report")
-    if args.editor_test:
-        device.write(b":editcheck\n")
-        expected = (
+    if args.editor_test or args.oom_test:
+        device.write(b":oomtest\n" if args.oom_test else b":editcheck\n")
+        expected = ("OOM error [out of memory]", "OOM retry [1/2]", "OOM PASS") if args.oom_test else (
             "OPERATORS PASS",
             "PRODUCT RECALL PASS",
             "POLYNOMIAL PASS",
@@ -114,7 +116,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "M2EDIT")):
+                if line.startswith(("ERROR", "OOM", "task_wdt", "OpenPiCalc ready", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")

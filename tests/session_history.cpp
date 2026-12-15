@@ -1,6 +1,7 @@
 // Host experiment only. Do not link its allocator or history mutation into firmware.
 #include "../core/session.hpp"
 #include "../ui/editor.hpp"
+#include "../ports/tab5/main/memory_checks.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -15,15 +16,28 @@
 #define IN_GIAC
 #define GIAC_GENERIC_CONSTANTS
 #include "gen.h"
+#ifdef OPENPICALC_OOM_TEST
+extern "C" int reject_bf_allocation;
+#endif
 
 // Count requested bytes still live through ordinary C++ new, not total process RAM.
 // No tracking map, I/O or allocation inside the hooks. This test is single-threaded.
 namespace {
 struct alignas(std::max_align_t) Header { std::size_t bytes; };
 std::size_t live=0;
+// Deny one real C++ allocation at a selected stage of the host-only test.
+const giac::vecteur *inputs=nullptr, *outputs=nullptr;
+enum class Fail { none, next, evaluating, printing };
+Fail failure=Fail::none;
 }
 
 void* operator new(std::size_t size) {
+    if (failure==Fail::next ||
+        (failure==Fail::evaluating && inputs->size()==33 && outputs->size()==32) ||
+        (failure==Fail::printing && inputs->size()==33 && outputs->size()==33)) {
+        failure=Fail::none;
+        throw std::bad_alloc();
+    }
     if (size>std::size_t(-1)-sizeof(Header)) throw std::bad_alloc();
     void* storage=std::malloc(sizeof(Header)+size);
     if (!storage) throw std::bad_alloc();
@@ -61,9 +75,9 @@ void check_value(const char* expression,const char* expected) {
 int main(int argc,char** argv) {
     using openpicalc::ui::Editor;
     using openpicalc::Session;
-    require(argc==2,"mode: core or editor");
+    require(argc==2,"mode: core, editor or oom");
     const std::string mode=argv[1];
-    require(mode=="core" || mode=="editor","unknown mode");
+    require(mode=="core" || mode=="editor" || mode=="oom","unknown mode");
     std::ifstream input("tests/session_cases.tsv");
     std::vector<std::pair<std::string,std::string>> cases;
     std::string expr,expected;
@@ -77,6 +91,87 @@ int main(int argc,char** argv) {
     auto& in=giac::history_in(ctx);
     auto& out=giac::history_out(ctx);
     auto& session=Session::current();
+    if (mode=="oom") {
+        Editor draft;
+        int frames=0;
+        auto issue=openpicalc::diagnostics::check_memory_recovery(draft,[&]{
+            auto view=openpicalc::ui::compose(draft,720,592);
+            require(!view.lines.empty(),"recovery worksheet");
+            if (!frames) require(view.lines[0].kind==openpicalc::ui::RowKind::message,
+                                 "visible error row");
+            ++frames;
+        });
+        require(!issue,issue ? issue : "scanner");
+        require(frames==2,"render error and answer");
+        std::puts("PASS scanner allocations 1-4, retained fraction, cursor, undo, ans and retry 1/2");
+        // Test imvector's transition from inline to dynamic storage.
+        giac::vecteur small;
+        small.push_back(giac::gen(7));
+        failure=Fail::next;
+        try { small.reserve(64); require(false,"missing allocation failure"); }
+        catch (const std::bad_alloc&) {}
+        require(small.size()==1 && small.front()==giac::gen(7),"imvector recovery");
+        small.reserve(64);
+        require(small.front()==giac::gen(7),"imvector retry");
+        std::puts("PASS imvector after failed growth");
+        check_value("v:=7","7");
+        require(session.evaluate("q(t):=v*t+1").ok,"define function");
+        for (int n=1;n<=40;++n) {
+            auto text=std::to_string(n);
+            check_value(text.c_str(),text.c_str());
+        }
+        inputs=&in;
+        outputs=&out;
+        const std::string expr="factor(x^2-1)",number="10^80";
+        for (auto stage:{Fail::evaluating,Fail::printing}) {
+            failure=stage;
+            auto failed=session.evaluate(stage==Fail::evaluating ? expr : number);
+            require(failure==Fail::none,"requested failure point was not reached");
+            require(!failed.ok && failed.text=="out of memory","memory error result");
+            require(in.size()==32 && out.size()==32 && in.front()==giac::gen(9) &&
+                    out.front()==giac::gen(9) && in.back()==giac::gen(40) &&
+                    out.back()==giac::gen(40),"preserve both ends of full histories");
+        }
+#ifdef OPENPICALC_OOM_TEST
+        reject_bf_allocation=1;
+        auto bad_number=session.evaluate(number);
+        require(!reject_bf_allocation && !bad_number.ok && bad_number.text=="out of memory",
+                "libbf allocation failure");
+        require(in.size()==32 && out.size()==32 && out.back()==giac::gen(40),
+                "libbf failure did not enter history");
+        std::puts("PASS libbf rejected allocation and preserved ans");
+#endif
+        check_value("ans()","40");
+        check_value("1/3 + 1/6","1/2");
+        check_value("q(4)","29");
+        auto power=session.evaluate(number);
+        require(power.ok && power.text=="1"+std::string(80,'0'),"libbf retry");
+        check_value("factor(x^2-1)","(x-1)*(x+1)");
+        std::puts("PASS evaluation and formatting failures at full 32-pair history, ans, variable and function");
+        draft.press("123456789012345678901234567890");
+        const auto original=draft.input;
+        const auto cursor=draft.cursor;
+        failure=Fail::next;
+        draft.press("Enter");
+        require(failure==Fail::none && draft.error && draft.result=="out of memory" &&
+                draft.input==original && draft.cursor==cursor && draft.history.size()==2,
+                "editor allocation failure");
+        draft.press("Clear");
+        draft.press("1/3+1/6");
+        draft.press("Enter");
+        require(!draft.error && draft.result=="1/2","editor recovered");
+        std::puts("PASS draft preparation failure and next calculation");
+        const auto start=live;
+        for (int i=0;i<256;++i) {
+            openpicalc::diagnostics::ScannerFailure fail(i%4);
+            auto refused=session.evaluate(expr);
+            require(!refused.ok && refused.text=="out of memory","repeated recovery");
+        }
+        require(live<=start+512,"unbounded C++ allocations in scanner recovery");
+        check_value("ans()","1/2");
+        std::puts("PASS 256 repeated scanner failures followed by ans()");
+        return 0;
+    }
     // Both definitions will be older than the retained window.
     check_value("v:=7","7");
     require(session.evaluate("q(t):=v*t+1").ok,"define function");

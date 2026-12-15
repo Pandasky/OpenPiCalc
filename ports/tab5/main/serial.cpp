@@ -17,7 +17,7 @@ openpicalc::Result evaluate(const char* line, size_t count) {
     try {
         return openpicalc::Session::current().evaluate(std::string(line, count));
     } catch (const std::bad_alloc&) {
-        return {false, "out of memory"};
+        return openpicalc::Result::no_memory();
     } catch (const std::exception& error) {
         return {false, error.what()};
     }
@@ -85,6 +85,8 @@ extern "C" void app_main() {
                     touch_status(touch_ready);
                 else if (count == 10 && std::memcmp(line, ":editcheck", 10) == 0)
                     touch_editor_test(touch_ready);
+                else if (count == 8 && std::memcmp(line, ":oomtest", 8) == 0)
+                    touch_oom_test(touch_ready);
                 else if (count == 6 && std::memcmp(line, ":m2mem", 6) == 0)
                     touch_memory_test(touch_ready);
                 else if (count == 11 && std::memcmp(line, ":scrolltest", 11) == 0)

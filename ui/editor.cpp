@@ -2,6 +2,7 @@
 #include "../core/session.hpp"
 #include <algorithm>
 #include <cctype>
+#include <new>
 
 namespace openpicalc::ui {
 namespace {
@@ -351,28 +352,35 @@ void Editor::press(const std::string& key) {
         return;
     }
     if (key == "Enter") {
-        if (input.empty()) return;
-        if (const char* missing=focus_missing_field(*this)) {
-            result=missing;
+        try {
+            if (input.empty()) return;
+            if (const char* missing=focus_missing_field(*this)) {
+                result=missing;
+                error=true;
+                return;
+            }
+            auto item=submitted_expression(input,fraction_bars);
+            if (item.input.size()>limit) {
+                result="Input limit: 128 characters";
+                error=true;
+                return;
+            }
+            auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars));
+            if (value.ok) {
+                item.answer=value.text;
+                history.push_back(std::move(item));
+                if (history.size() > history_limit) history.pop_front();
+                reset_draft();
+                latest_large = true;
+            }
+            result=std::move(value.text);
+            error=!value.ok;
+        } catch (const std::bad_alloc&) {
+            // Preparing a template and saving the answer can also allocate.
+            // The draft is reset only after the complete worksheet row exists.
+            result=Result::no_memory().text;
             error=true;
-            return;
         }
-        auto item=submitted_expression(input,fraction_bars);
-        if (item.input.size()>limit) {
-            result="Input limit: 128 characters";
-            error=true;
-            return;
-        }
-        auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars));
-        if (value.ok) {
-            item.answer=value.text;
-            history.push_back(std::move(item));
-            if (history.size() > history_limit) history.pop_front();
-            reset_draft();
-            latest_large = true;
-        }
-        result=std::move(value.text);
-        error=!value.ok;
         return;
     }
     if (key == "Left" || key == "Right" || key == "Next") {

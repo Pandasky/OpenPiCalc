@@ -123,7 +123,7 @@ Tab5 的草稿、历史原式和答案超过可用宽度时自动换行。优先
 
 首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)
 
-在 VS Code 的 PowerShell 终端，下面三条命令依次运行电脑编辑测试、生成 ESP32-P4 镜像和读取已刷 M2 的设备状态。状态中的 `keyboard` 是当前输入模式，`page` 是保留的触摸键盘页，`taps` 是本次启动后收到的触屏按下次数，`input` 和 `result` 是当前屏幕对应的原始文本。
+升级到本版时，先按下文“单题内存错误恢复”说明重建两端 Giac 库。在 VS Code 的 PowerShell 终端，下面三条命令依次运行电脑编辑测试、生成 ESP32-P4 镜像和读取已刷 M2 的设备状态。状态中的 `keyboard` 是当前输入模式，`page` 是保留的触摸键盘页，`taps` 是本次启动后收到的触屏按下次数，`input` 和 `result` 是当前屏幕对应的原始文本。
 
 ```powershell
 & C:/Espressif/tools/python/python.exe tests/m2.py
@@ -295,6 +295,12 @@ Tab5 工程位于 `ports/tab5`。为 16 MiB Flash 配置单一 14 MiB factory �
 
 2026-12-15，Tab5 固件 `305a220` 连续求值 1,000 题，全部正确。片内空闲堆净减少 3,796 B，PSRAM 空闲量无净变化。第 100 至第 1,000 题的每百题采样值相差最多 40 B。旧固件 `eeb6362` 同题序列分别减少 157,068 B 和 33,800 B。两次会话起点不同。无间隔查询 `:ui` 的 `IDLE0` 告警已在该版本复现。修复版 `99455c3` 保留 5 秒看门狗配置，在 Tab5 上通过了单请求与四请求各 60 秒的高频查询测试，均无告警或重启。详见[记录、边界及复测方法](tests/session_stability.md)。
 
+## M2.1 单题内存错误恢复
+
+按 Enter 时，若解析、求值或结果准备遇到可恢复的分配失败，工作表应显示 `out of memory`，保留当前草稿、分式和光标，便于缩小题目后重算。触屏和 A164 共用这一流程。若工作表本身无法排版，Tab5 会丢弃可重新生成的排版缓存，提示 `Out of memory / Tap here to redraw`。点计算区只重画，不会再次执行表达式。
+
+这版修改了 Giac 源码副本，首次构建需重新运行 `python ports/esp32p4/build_core.py both`。电脑端运行 `python tests/m2.py --oom-test`，再用 `python ports/tab5/build.py` 生成固件。详见[故障注入和板端复测方法](tests/session_stability.md#单题内存错误恢复)。
+
 ## TODO · 内存不足时的处理
 
 - [x] 在 Tab5 上用板端诊断验证 32 对内核历史和 100 条屏幕历史，复测滚动、调回和 1,000 题内存趋势。
@@ -303,4 +309,5 @@ Tab5 工程位于 `ports/tab5`。为 16 MiB Flash 配置单一 14 MiB factory �
 
 - [ ] 在 Tab5 上评估适合放入 PSRAM 的大缓冲区，在创建时选择分配位置。用相同负载比较调整前后的片内堆最低余量，并复跑 M1 六题。
 - [ ] 支持长会话历史归档。将旧题的输入和精确结果写入本机存储，确认写入成功后释放可回收的内存，按需读回。真机验收覆盖旧题调回、写入失败后历史仍可用，以及被变量、函数或其他历史条目引用的值仍可求值。
-- [ ] 验证单题内存耗尽后的恢复。让一次求值触发分配失败，检查设备能提示“内存不足”，并在同一会话继续计算 `1/3 + 1/6` 得到 `1/2`。
+- [x] 电脑端验证单次分配失败后的草稿、历史和同会话计算恢复。
+- [ ] 在 Tab5 用 `--oom-test` 验证受控分配失败提示及同会话 `1/3 + 1/6` 得到 `1/2`。另测持续低内存下的重画与恢复。

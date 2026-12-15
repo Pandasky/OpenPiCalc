@@ -6,6 +6,8 @@ namespace openpicalc {
 struct Result {
     bool ok;
     std::string text;
+    // Fits the inline string on both target libraries, even during recovery.
+    static Result no_memory() { return {false, "out of memory"}; }
 };
 
 // M1 uses one sequential calculator session per process.
