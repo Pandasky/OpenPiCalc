@@ -1,0 +1,2 @@
+depth=4 delay=0 replies=30748 elapsed=90.00s max_gap_ms=16.0 taps=0 frames=180 caret_changes=180
+Incomplete: observed 0 of 8 presses

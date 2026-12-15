@@ -1,0 +1,25 @@
+1/3 + 1/6 -> 1/2
+factor(x^2-1) -> (x-1)*(x+1)
+diff(x*sin(x),x) -> sin(x)+x*cos(x)
+factor(x^2-4) -> (x-2)*(x+2)
+1+*2 -> ERROR undef
+1/3 + 1/6 -> 1/2
+PASS 6/6 (COM7, one device session)
+OPERATORS PASS
+PRODUCT RECALL PASS
+POLYNOMIAL PASS
+M2EDIT expand=x^2-1
+M2EDIT fraction=4/115
+DRAFTWRAP result=1
+HISTORY 100/32 PASS
+MODES SIM PASS
+M2EDIT PASS
+SCROLL frames=48 elapsed_us=1397229 mean_render_us=11319 max_render_us=12146 history=100 rows_psram=100 layout_psram=1 layout_us=31451
+34.4 submitted frames/s
+caret=off frame=81 paints=54
+caret=on frame=82 paints=55
+caret=off frame=83 paints=55
+caret=on frame=84 paints=55
+caret=off frame=85 paints=55
+PASS 4 idle caret transitions and reuse of both prepared pages
+READY 100 rows. Scroll to the top and recall the first expression (3/4).
