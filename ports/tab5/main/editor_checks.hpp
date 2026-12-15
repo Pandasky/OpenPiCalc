@@ -5,6 +5,7 @@
 #include "../../../ui/keyboard.hpp"
 #include "../../../ui/worksheet.hpp"
 #include <algorithm>
+#include <utility>
 
 namespace openpicalc::diagnostics {
 // Use fresh drafts and the same keyboard, worksheet coordinates and Giac session as the UI.
@@ -118,16 +119,29 @@ inline const char* check_product_recall() {
     return nullptr;
 }
 
+// Stage the same real Giac calculations for the automated and hands-on tests.
+// The visible worksheet is replaced only after all answers have been checked.
+inline const char* prepare_recall_history(ui::Editor& editor) {
+    if (!editor.input.empty() || !editor.history.empty() || editor.selection || editor.error ||
+        !editor.result.empty() || editor.can_undo() || editor.can_redo()) return "worksheet not empty";
+    ui::Editor staged;
+    for (auto key:{"Frac","3","Next","4","Enter"}) staged.press(key);
+    if (staged.error || staged.result!="3/4") return "first fraction";
+    for (int i=2;i<=100;++i) {
+        const auto number=std::to_string(i);
+        staged.press(number);
+        staged.press("Enter");
+        if (staged.error || staged.result!=number) return "numbered row";
+    }
+    if (staged.history.size()!=100 || staged.history.front().answer!="3/4") return "fill 100 rows";
+    editor=std::move(staged);
+    return nullptr;
+}
+
 // Check the actual session, then recall an editable row already evicted from Giac.
 inline const char* check_history_windows(int width,int height) {
     ui::Editor editor;
-    for (auto key:{"Frac","3","Next","4","Enter"}) editor.press(key);
-    for (int i=2;i<=100;++i) {
-        editor.press(std::to_string(i));
-        editor.press("Enter");
-    }
-    if (editor.error || editor.history.size()!=100 || editor.history.front().answer!="3/4")
-        return "fill 100 rows";
+    if (auto issue=prepare_recall_history(editor)) return issue;
     auto& session=openpicalc::Session::current();
     const auto first=session.evaluate("ans(-32)");
     if (!first.ok || first.text!="69" || session.evaluate("ans(-33)").ok)

@@ -1059,6 +1059,49 @@ int main() {
     const auto mode_issue=openpicalc::diagnostics::check_input_modes();
     check(!mode_issue,mode_issue ? mode_issue : "portrait and A164 landscape share draft and selections");
     check(!openpicalc::diagnostics::check_expand_recall(720,592),"portrait expand from history");
+    {
+        // Same eight touch targets and intermediate drafts as --touch-test.
+        Workspace panel{720,1280,false};
+        Keyboard pad;
+        Editor draft;
+        struct Hit { int row,col; const char* expected; };
+        const Hit path[]={{4,0,"1"},{4,1,"12"},{5,3,"12+"},{4,2,"12+3"},
+                          {3,1,"12+35"},{2,4,"12+3"},{3,0,"12+34"},{5,4,""}};
+        for (auto hit:path) {
+            auto cell=panel.key(hit.row,hit.col,pad.columns());
+            auto key=pad.hit(panel,cell.x+cell.w/2,cell.y+cell.h/2);
+            check(pad.apply(key,draft) && draft.input==hit.expected &&
+                  draft.cursor==int(draft.input.size()),"portrait touch trace key and caret");
+        }
+        check(draft.history.size()==1 && draft.result=="46","touch trace commits exactly one answer");
+    }
+    {
+        using openpicalc::diagnostics::prepare_recall_history;
+        Editor trial;
+        trial.press("7");
+        check(prepare_recall_history(trial) && trial.input=="7" && trial.cursor==1,
+              "manual setup refuses an active draft");
+        trial.press("Undo");
+        check(prepare_recall_history(trial) && trial.can_redo(),"manual setup preserves redo");
+        trial.press("Redo");
+        trial.press("Clear");
+        check(prepare_recall_history(trial) && trial.can_undo(),"manual setup preserves undo");
+        trial.reset_draft();
+        check(!prepare_recall_history(trial) && trial.history.size()==100 &&
+              trial.history.front().input=="(3)/(4)" && trial.result=="100" && trial.input.empty(),
+              "manual setup leaves numbered live rows");
+        check(prepare_recall_history(trial) && trial.history.size()==100 &&
+              trial.history.front().input=="(3)/(4)","manual setup cannot overwrite history");
+        const auto top=vertical_sheet(trial,720,592);
+        const auto& first=row(top,RowKind::expression,0);
+        check(first.top+top.scroll_limit==0 && top.tap(trial,first.x,first.axis) &&
+              first.selected(trial) && top.tap(trial,first.x,first.axis) && trial.input=="(3)/(4)",
+              "two taps at maximum portrait scroll retrieve the first template");
+        tap_digit_end(trial,'4');
+        for (auto key:{"Del","6","Enter"}) trial.press(key);
+        check(trial.result=="1/2" && trial.history.size()==100 && trial.history.front().input=="2",
+              "manual edit of oldest denominator retains rows 2 to 101");
+    }
     check(!openpicalc::diagnostics::check_history_windows(720,592),"portrait 100/32 checks");
     check(!openpicalc::diagnostics::check_long_draft(720,592),"portrait wraps long answers");
     check(!openpicalc::diagnostics::check_long_draft(1280,664),"landscape wraps long answers");

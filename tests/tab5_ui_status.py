@@ -14,6 +14,8 @@ mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
 mode.add_argument("--caret-test", action="store_true",
                   help="Observe four idle caret transitions with the insertion point in view")
+mode.add_argument("--prepare-history", action="store_true",
+                  help="Fill an empty worksheet with 100 local calculations and leave them for manual recall")
 mode.add_argument("--oom-test", action="store_true",
                   help="Test four scanner allocation failures on an empty worksheet and retry")
 mode.add_argument("--editor-test", action="store_true",
@@ -30,6 +32,31 @@ device.port = args.port
 device.dtr = device.rts = False
 with device:
     device.reset_input_buffer()
+    if args.prepare_history:
+        # An older firmware could forward an unknown diagnostic command to Giac.
+        device.write(b":ui\n")
+        status = device.readline()
+        if not status.startswith(b"M2 ") or b"history_setup=1" not in status.split():
+            raise SystemExit("No history setup capability detected. No rows requested.")
+        if b" input=[] result=[] history=0 " not in status:
+            raise SystemExit("Need an empty worksheet. No rows requested.")
+        device.write(b":history100\n")
+        deadline = time.monotonic()+15
+        while time.monotonic() < deadline:
+            line = device.readline().strip()
+            if not line:
+                continue
+            if line.startswith(b"ERROR HISTORY "):
+                raise SystemExit(line.decode(errors="replace"))
+            if line != b"HISTORY READY rows=100 first=3/4 last=100":
+                raise SystemExit("Unexpected reply during setup")
+            device.write(b":ui\n")
+            status = device.readline()
+            if not status.startswith(b"M2 ") or b" input=[] result=[100] history=100 " not in status:
+                raise SystemExit("Could not confirm live rows")
+            print("READY 100 rows. Scroll to the top and recall the first expression (3/4).")
+            raise SystemExit(0)
+        raise SystemExit("Timed out waiting for setup")
     if args.caret_test:
         samples = []
         deadline = time.monotonic() + 6

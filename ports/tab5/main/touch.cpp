@@ -444,7 +444,7 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s history_setup=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
@@ -755,6 +755,25 @@ void touch_oom_test(bool ready) {
     }
     if (issue) printf("ERROR OOM %s\n",issue);
     else puts("OOM PASS");
+}
+
+void touch_prepare_history(bool ready) {
+    if (!ready || held || toolbar.open() || layout_unavailable) {
+        puts("ERROR HISTORY requires an idle worksheet");
+        return;
+    }
+    try {
+        if (auto issue=openpicalc::diagnostics::prepare_recall_history(editor)) {
+            printf("ERROR HISTORY %s\n",issue);
+            return;
+        }
+        // Keep all rows in the live editor for ordinary scrolling and taps.
+        wait_release=true;
+        redraw_test_draft();
+        puts("HISTORY READY rows=100 first=3/4 last=100");
+    } catch (const std::exception&) {
+        puts("ERROR HISTORY setup or display failed");
+    }
 }
 
 void touch_memory_test(bool ready) {
