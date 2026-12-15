@@ -8,7 +8,8 @@ class TouchCheck:
     """Compare each observed press without printing or storing worksheet contents."""
     drafts = (b"", b"1", b"12", b"12+", b"12+3", b"12+35", b"12+3", b"12+34", b"")
 
-    def __init__(self):
+    def __init__(self, full_history=False):
+        self.full_history = full_history
         self.start = None
         self.step = 0
 
@@ -18,8 +19,14 @@ class TouchCheck:
             raise SystemExit("Use the portrait number keyboard")
         draft, answer, rows = state.groups()
         if self.start is None:
-            if draft or int(rows) >= 100:
-                raise SystemExit("Need an empty draft and room for one new entry")
+            if draft:
+                raise SystemExit("Need an empty draft")
+            if self.full_history:
+                if int(rows) != 100:
+                    raise SystemExit("Expected 100 test records for --full-history")
+                print("Enter will evict the oldest test row.", flush=True)
+            elif int(rows) >= 100:
+                raise SystemExit("Need room for one new entry")
             self.start, self.rows = taps, int(rows)
             print("READY: 1 2 + 3 5 Del 4 Enter (8 taps), then stop touching", flush=True)
         step = taps-self.start
@@ -28,7 +35,9 @@ class TouchCheck:
         if step < self.step or step >= len(self.drafts):
             raise SystemExit("Unexpected touch count")
         final = step == len(self.drafts)-1
-        if draft != self.drafts[step] or int(rows) != self.rows + final or (final and answer != b"46"):
+        expected_rows = self.rows + int(final and not self.full_history)
+        if (draft != self.drafts[step] or int(rows) != expected_rows or
+                (0 < step < len(self.drafts)-1 and answer) or (final and answer != b"46")):
             raise SystemExit(f"Unexpected worksheet state at tap {step}")
         self.step = step
 
@@ -83,7 +92,9 @@ def phase(dev, depth, delay, seconds, touch=None):
             last_caret = caret
         replies += 1
         pending -= 1
-        if now-start < seconds:
+        # Allow a long response window without holding the port after the edit.
+        complete = touch is not None and touch.step == len(touch.drafts)-1
+        if now-start < seconds and not (complete and now-start >= 7):
             if delay:
                 time.sleep(delay)
             dev.write(b":ui\n")
@@ -104,9 +115,13 @@ if __name__ == "__main__":
     parser.add_argument("port")
     parser.add_argument("--touch-test", action="store_true",
                         help="Observe a manual 8-tap edit during four-deep status polling")
+    parser.add_argument("--full-history", action="store_true",
+                        help="Use only with 100 disposable rows: Enter evicts the oldest record")
     parser.add_argument("--seconds", type=int, default=60,
-                        help="Duration of each continuous phase (default 60 seconds)")
+                        help="Phase length, or maximum time for --touch-test (default 60 seconds)")
     args = parser.parse_args()
+    if args.full_history and not args.touch_test:
+        parser.error("--full-history requires --touch-test")
     if args.seconds < 7:
         parser.error("Use at least 7 seconds to cover the 5-second watchdog")
     dev = serial.Serial(baudrate=115200, timeout=1, write_timeout=2)
@@ -115,7 +130,7 @@ if __name__ == "__main__":
     with dev:
         dev.reset_input_buffer()
         if args.touch_test:
-            check = TouchCheck()
+            check = TouchCheck(full_history=args.full_history)
             phase(dev, 4, 0, args.seconds, check)
             check.verify()
             raise SystemExit(0)
