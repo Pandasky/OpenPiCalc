@@ -62,11 +62,19 @@ extern "C" void app_main() {
     char line[max_line + 1];
     size_t count = 0;
     bool overflow = false;
+    // A queued byte can be read immediately, even with a nonzero read timeout.
+    // Bound continuous work across lines, including incomplete or oversized ones.
+    constexpr TickType_t busy_budget = pdMS_TO_TICKS(100);
+    static_assert(busy_budget > 0);
+    TickType_t last_wait = xTaskGetTickCount();
     for (;;) {
         char ch;
         if (touch_ready) touch_poll();
-        if (usb_serial_jtag_read_bytes(&ch, 1, 1) != 1)
+        if (usb_serial_jtag_read_bytes(&ch, 1, 1) != 1) {
+            // The receive timeout already let other tasks run.
+            last_wait = xTaskGetTickCount();
             continue;
+        }
         if (ch == '\r' || ch == '\n') {
             if (overflow) {
                 puts("ERROR input too long");
@@ -95,6 +103,12 @@ extern "C" void app_main() {
             line[count++] = ch;
         } else {
             overflow = true;
+        }
+        // Unsigned tick subtraction also works across a counter wrap. Blocking
+        // for one tick lets IDLE0 run even if the RX queue never empties.
+        if (xTaskGetTickCount() - last_wait >= busy_budget) {
+            vTaskDelay(1);
+            last_wait = xTaskGetTickCount();
         }
     }
 }
