@@ -69,7 +69,7 @@ uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
     bool initialized=false;
-    bool undo_available=false, redo_available=false;
+    bool undo_available=false, redo_available=false, approx_available=false;
     uint8_t modifiers=0;
     Session::Angle angle=Session::Angle::radians;
     bool current=false; // Same worksheet and keyboard as the last submitted frame.
@@ -99,6 +99,18 @@ void label(lgfx::LGFXBase& target,const char* text,int x,int y,float size,uint32
     target.setTextSize(size);
     target.setTextColor(color);
     target.drawString(text,x,y);
+}
+// Two waves drawn directly, independent of font support for U+2248.
+void draw_approx(int cx,int cy,int radius,uint32_t color) {
+    const int wave=std::max(2,radius/4), half=radius/2;
+    for (int offset:{-half,half}) {
+        for (int stroke=0;stroke<(radius>=14 ? 3 : 2);++stroke) {
+            int y=cy+offset+stroke-1;
+            screen.drawLine(cx-radius,y,cx-half,y-wave,color);
+            screen.drawLine(cx-half,y-wave,cx+half,y+wave,color);
+            screen.drawLine(cx+half,y+wave,cx+radius,y,color);
+        }
+    }
 }
 void draw_times(int cx,int cy,int radius,uint32_t color) {
     for (int offset=-1;offset<=1;++offset) {
@@ -205,8 +217,13 @@ bool paint_worksheet(PageState& page,bool show_caret) {
             highlight_selection(line,axis);
             color=ink;
         }
-        // Include the caret and rounding at the right edge of scaled glyphs.
-        page.ink_bounds.push_back({line.x-3,line.top+shift,line.math.width+8,line.bottom-line.top});
+        if (line.approx_width) {
+            const int half=line.approx_width/2;
+            draw_approx(line.approx_left()+half,axis,half-4,color);
+        }
+        // Clear the marker as well when reusing a page for a different answer.
+        page.ink_bounds.push_back({line.x-3-line.approx_width,line.top+shift,
+                                   line.math.width+8+line.approx_width,line.bottom-line.top});
         if (line.kind==RowKind::draft) {
             if (const auto* field=line.math.field_at(editor.cursor); field && field->width>0)
                 screen.fillRoundRect(line.x+field->x-2,axis+field->axis-field->above-1,
@@ -310,7 +327,7 @@ void draw_tabs() {
 const char* unit_name(Session::Angle angle) {
     return angle==Session::Angle::radians ? "RAD" : angle==Session::Angle::degrees ? "DEG" : "GRD";
 }
-void draw_bar(Session::Angle unit) {
+void draw_bar(Session::Angle unit,bool approx_available) {
     int h=view().bar(), cy=h/2, w=screen.width();
     screen.fillRect(0,0,w,h,0x243b48u);
     screen.fillRect(0,0,72,h,0x12232du);
@@ -326,6 +343,10 @@ void draw_bar(Session::Angle unit) {
         label(screen,names[i],x,cy-8,2,accent);
         x+=int(std::strlen(names[i]))*12+12;
     }
+    const auto button=view().approximate_button();
+    screen.fillRoundRect(button.x+3,button.y+5,button.w-6,button.h-10,8,
+                         approx_available ? accent : 0x304856u);
+    draw_approx(button.x+button.w/2,cy,17,approx_available ? bg : 0x859da8u);
     label(screen,unit_name(unit),w-159,cy-12,3,ink);
     screen.drawRoundRect(w-59,cy-12,34,24,3,ink);
     screen.fillRect(w-24,cy-5,3,10,ink);
@@ -366,8 +387,11 @@ bool present() {
         dpi->setDrawBuffer(buffers[index]);
         in_view=paint_worksheet(page,show_caret);
         const auto unit=Session::current().angle();
-        if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit)
-            draw_bar(unit);
+        const bool enabled=!toolbar.open() && !layout_unavailable && editor.can_approximate();
+        if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
+            page.approx_available!=enabled)
+            draw_bar(unit,enabled);
+        page.approx_available=enabled;
         page.angle=unit;
         page.modifiers=dock.modifiers;
         if (!dock.attached) {
@@ -453,6 +477,7 @@ void touch_status(bool ready) {
            dock.attached ? "A164" : "touch",unit_name(Session::current().angle()));
 }
 static void dispatch(std::string_view action) {
+    if (action=="Approx" && (layout_unavailable || !editor.can_approximate())) return;
     const auto previous_panel=toolbar.panel;
     action=toolbar.route(action);
     dirty|=previous_panel!=Toolbar::Panel::closed || toolbar.open();
@@ -717,6 +742,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("MODES SIM PASS");
+        if (auto issue=openpicalc::diagnostics::check_approximation()) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("APPROX PASS");
         puts("M2EDIT PASS");
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());

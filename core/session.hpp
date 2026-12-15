@@ -14,7 +14,9 @@ struct Result {
 class Session {
 public:
     static Session& current();
-    Result evaluate(const std::string& expression);
+    // A request for only this submission. Standard preserves Giac's native behaviour.
+    enum class Evaluation { standard, approximate };
+    Result evaluate(const std::string& expression,Evaluation mode=Evaluation::standard);
 #ifndef OPENPICALC_RAW_GIAC
     enum class Angle { radians, degrees, gradians };
     Angle angle() const;

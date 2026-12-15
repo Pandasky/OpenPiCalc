@@ -141,7 +141,20 @@ int main(int argc,char** argv) {
                 "libbf failure did not enter history");
         std::puts("PASS libbf rejected allocation and preserved ans");
 #endif
+        {
+            openpicalc::diagnostics::ScannerFailure refused(0);
+            const auto failure=session.evaluate("1/3",Session::Evaluation::approximate);
+            require(!failure.ok && failure.text=="out of memory" &&
+                    in.size()==32 && out.size()==32 && out.back()==giac::gen(40),
+                    "approx scan failure preserves full history");
+        }
         check_value("ans()","40");
+        auto approximate=session.evaluate("1/3+1/6",Session::Evaluation::approximate);
+        require(approximate.ok && approximate.text=="0.5" && in.size()==32 && out.size()==32 &&
+                in.back().print(ctx)=="1/3+1/6" && out.back().print(ctx)=="0.5" &&
+                in.front()==giac::gen(11) && out.front()==giac::gen(11),
+                "approx replaces only the newest output in a full history");
+        std::puts("PASS one approximate submission in full history and recovery");
         check_value("1/3 + 1/6","1/2");
         check_value("q(4)","29");
         auto power=session.evaluate(number);

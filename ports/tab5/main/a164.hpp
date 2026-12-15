@@ -84,6 +84,7 @@ private:
             if (raw==0xa6) return "Redo"; // Y
             if (raw==0x8d || raw==0xad) return "Clear";
             if (raw==0x98) return "Frac";
+            if (raw==0xbd) return "Approx"; // Ctrl+Enter
             return {};
         }
         switch (raw) {

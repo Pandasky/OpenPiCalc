@@ -979,7 +979,87 @@ void keyboard_dock_checks() {
         ed.select_history(0,true);
     }
 }
+void approximation_checks() {
+    using openpicalc::Session;
+    auto& cas=Session::current();
+    const auto approx=Session::Evaluation::approximate;
+    Editor ed;
+    ed.press("Approx");
+    check(ed.history.empty() && ed.input.empty(),"approx ignores empty draft");
+    for (auto key:{"Enter","Approx","Enter"}) {
+        type(ed,"1/3+1/6");
+        ed.press(key);
+        const bool approximate=std::string_view(key)=="Approx";
+        check(!ed.error && ed.input.empty() && ed.result==(approximate ? "0.5" : "1/2") &&
+              ed.history.back().approximate==approximate && ed.history.back().input=="1/3+1/6",
+              "exact and approximate submissions keep the same editable expression");
+        check(cas.evaluate("ans()").text==ed.result,"last answer matches the requested evaluation");
+    }
+    check(ed.history.size()==3,"one row per submission");
+    ed.press("2");
+    ed.select_history(1,false);
+    ed.press("Approx");
+    check(ed.input=="2" && ed.cursor==1 && ed.selection && ed.history.size()==3,
+          "approx cannot submit an existing draft during history selection");
+    ed.press("Escape"); ed.press("Clear");
+    ed.select_history(1,false);
+    ed.press("Approx");
+    check(ed.selection && ed.history.size()==3 && ed.input.empty(),"approx preserves selection");
+    ed.press("Enter");
+    check(ed.input.find("approx")==std::string::npos && !ed.input.empty(),"recall has no wrapper");
+    ed.press("Enter");
+    check(ed.result=="1/2" && !ed.history.back().approximate,"recalled expression is exact by default");
+    ed.recall(1,true);
+    check(ed.input=="0.5" && ed.cursor==3,"recall decimal answer without visual marker");
+    ed.press("Clear");
+    for (auto key:{"Frac","1","Next","Approx"}) ed.press(key);
+    check(ed.error && ed.history.size()==4 && ed.cursor==5 && ed.can_undo(),
+          "approx missing denominator preserves draft and targets missing field");
+    ed.press("2"); ed.press("Approx");
+    check(!ed.error && ed.result=="0.5" && ed.history.back().fraction_bars.size()==1,
+          "approx on a corrected fraction preserves the template");
+    ed.press("1+*2"); ed.press("Approx");
+    check(ed.error && ed.input=="1+*2" && ed.history.size()==5 && cas.evaluate("ans()").text=="0.5",
+          "invalid approx preserves last success and draft");
+    ed.press("Clear");
+    check(cas.evaluate("1/3",approx).text=="0.333333333333" &&
+          cas.evaluate("sqrt(2)",approx).text=="1.41421356237","Giac rounds rational and radical");
+    check(cas.evaluate("apcheck:=0").ok && cas.evaluate("apcheck:=apcheck+1/3",approx).ok &&
+          cas.evaluate("apcheck").text=="1/3","assignment runs once and stores its exact value");
+    check(cas.evaluate("purge(apcheck)").ok,"remove test variable");
+    check(cas.evaluate("1/3").text=="1/3","approx does not change session mode");
+    const auto shared=openpicalc::diagnostics::check_approximation();
+    check(!shared,shared ? shared : "portrait and landscape approx touch, ans and recall");
+    for (const auto geometry:{Workspace{720,1280,false},Workspace{1280,720,true}}) {
+        const auto b=geometry.approximate_button();
+        check(geometry.header_hit(b.x,b.y)=="Approx" &&
+              geometry.header_hit(b.x+b.w-1,b.y+b.h-1)=="Approx" &&
+              geometry.header_hit(b.x+b.w,b.y).empty() &&
+              geometry.header_hit(b.x,b.y+b.h).empty() &&
+              geometry.header_hit(geometry.width-150,12)=="Angle","approx button bounds avoid angle");
+    }
+    Editor wrapped;
+    // Compact digits are 20 px wide, with 646 px after the prefix.
+    for (int len:{32,33,101,160}) {
+        wrapped.history.emplace_back("x+1",std::string(len,'7'));
+        wrapped.history.back().approximate=true;
+        const auto sheet=compose(wrapped,720,592);
+        const auto& line=row(sheet,RowKind::answer,wrapped.history.size()-1);
+        check(line.approx_width==26 && line.math.rows.empty()==(len==32) &&
+              line.approx_left()>=Worksheet::margin && line.x+line.math.width<=720-Worksheet::margin &&
+              line.contains(line.approx_left(),line.axis),"approximate answer wraps at 33 compact digits and keeps its margin");
+        const auto& expression=row(sheet,RowKind::expression,wrapped.history.size()-1);
+        check(expression.axis!=line.axis || expression.x+expression.math.width+2*SheetLine::padding <
+              line.approx_left(),"approx marker does not steal the original expression");
+    }
+    cas.set_angle(Session::Angle::degrees);
+    check(cas.evaluate("sin(30)",approx).text=="0.5" && cas.angle()==Session::Angle::degrees &&
+          cas.evaluate("sin(30)").text=="1/2","single approx respects angle and leaves it intact");
+    cas.set_angle(Session::Angle::radians);
+}
+
 int main() {
+    approximation_checks();
     keyboard_dock_checks();
     polynomial_checks();
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");

@@ -76,10 +76,19 @@ void Session::set_angle(Angle unit) {
 }
 #endif
 
-Result Session::evaluate(const std::string& expression) {
-#ifndef OPENPICALC_RAW_GIAC
+Result Session::evaluate(const std::string& expression,Evaluation mode) {
+#ifdef OPENPICALC_RAW_GIAC
+    if (mode!=Evaluation::standard) return {false,"raw reference only"};
+#else
     const giac::context* ctx=nullptr;
     std::size_t input_count=0, output_count=0;
+    auto discard_new_history=[&] {
+        if (!ctx) return;
+        auto& inputs=giac::history_in(ctx);
+        auto& outputs=giac::history_out(ctx);
+        if (inputs.size()>input_count) inputs.resize(input_count);
+        if (outputs.size()>output_count) outputs.resize(output_count);
+    };
 #endif
     try {
         if (expression.empty() || expression.find('\0') != std::string::npos)
@@ -121,6 +130,32 @@ Result Session::evaluate(const std::string& expression) {
                 // Giac rejected the optional rewrite. Keep the valid original result.
             }
         }
+        if (mode==Evaluation::approximate) {
+            // Use the computed value, so assignments run once and quest() keeps
+            // the original input. Never toggle the context's global numeric mode.
+            if (!raw || text=="undef" || text.rfind("GIAC_ERROR:",0)==0) {
+                discard_new_history();
+                return {false,std::move(text)};
+            }
+            if (!appended) {
+                discard_new_history();
+                return {false,"No value to approximate"};
+            }
+            try {
+                const auto value=outputs.back();
+                auto number=value.evalf(1,ctx);
+                if (giac::is_undef(number) || (number.type==giac::_STRNG && number.subtype==-1)) {
+                    discard_new_history();
+                    return {false,"Approximation failed"};
+                }
+                auto formatted=number.print(ctx);
+                outputs.back()=number;
+                text.swap(formatted);
+            } catch (const std::runtime_error&) {
+                discard_new_history();
+                return {false,"Approximation failed"};
+            }
+        }
         // Finish all allocating work before evicting the oldest successful pair.
         if (openpicalc_take_bf_failure()) throw std::bad_alloc();
         trim_history(inputs);
@@ -132,12 +167,7 @@ Result Session::evaluate(const std::string& expression) {
 #ifndef OPENPICALC_RAW_GIAC
         // caseval appends input before evaluation and output before printing.
         // Only discard additions. Do not replay commands or reset the context.
-        if (ctx) {
-            auto& inputs=giac::history_in(ctx);
-            auto& outputs=giac::history_out(ctx);
-            if (inputs.size()>input_count) inputs.resize(input_count);
-            if (outputs.size()>output_count) outputs.resize(output_count);
-        }
+        discard_new_history();
 #endif
         return Result::no_memory();
     }

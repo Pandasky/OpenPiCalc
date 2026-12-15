@@ -39,6 +39,7 @@ std::string_view Workspace::header_hit(int x,int y) const {
     if (y<0 || y>=bar() || x<0 || x>=width) return {};
     if (x<72) return "Menu";
     if (x<315) return "Scratchpad";
+    if (approximate_button().contains(x,y)) return "Approx";
     if (x>=width-82) return "Status";
     if (x>=width-182) return "Angle";
     return {};
@@ -87,7 +88,7 @@ std::string_view Toolbar::route(std::string_view action) {
             return {};
         }
         if (action=="Enter") action=item(focus).action;
-        if (action=="Info") return {};
+        if (action=="Info" || action=="Approx") return {};
         if (action=="Escape" || action.empty()) { *this={}; return {}; }
     }
     Panel dest=Panel::closed;
@@ -129,6 +130,7 @@ bool Keyboard::select(std::string_view action) {
 }
 bool Keyboard::apply(std::string_view action,Editor& editor) {
     if (action.empty() || select(action) || action=="Menu") return false;
+    if (action=="Approx" && !editor.can_approximate()) return false;
     if ((action=="Undo" && !editor.can_undo()) || (action=="Redo" && !editor.can_redo())) return false;
     if (current==Page::catalog && action!="Undo" && action!="Redo") current=Page::numbers;
     editor.press(std::string(action));

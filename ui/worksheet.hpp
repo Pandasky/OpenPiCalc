@@ -10,6 +10,9 @@ struct SheetLine {
     Layout math;
     static constexpr int padding=16;
     int x, axis, top, bottom;
+    // A prefix sits outside the editable answer, on its first visual row only.
+    int approx_width=0;
+    int approx_left() const { return x+(math.rows.empty() ? 0 : math.rows.front().x)-approx_width; }
     bool selected(const Editor& editor) const;
     bool contains(int px,int py) const;
     bool select_range(Editor& editor,int x1,int y1,int x2,int y2) const;

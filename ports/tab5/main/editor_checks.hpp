@@ -70,6 +70,53 @@ inline const char* check_input_modes() {
     keys.apply("Redo",ed);
     ed.press("Undo"); ed.press("7");
     if (ed.can_redo() || ed.input!="(1)/(27)") return "redo branch";
+
+    ed.press("Clear");
+    ed.press("1/3+1/6");
+    bus.wired=true;
+    tick(760000); tick(840000);
+    tick(850000,0xc0); tick(860000,0xbd); // Ctrl+Enter
+    tick(870000,0x3d); tick(880000,0x40); // releases
+    if (device.modifiers || ed.history.size()!=2 || ed.result!="0.5" ||
+        !ed.history.back().approximate) return "Ctrl+Enter";
+    ed.press("1/3+1/6");
+    tick(890000,0xbd);
+    if (ed.history.size()!=3 || ed.result!="1/2" || ed.history.back().approximate)
+        return "Enter after Ctrl release";
+    return nullptr;
+}
+
+inline const char* check_approximation() {
+    using namespace ui;
+    for (Workspace display: {Workspace{720,1280,false},Workspace{1280,720,true}}) {
+        Editor draft;
+        Toolbar menu;
+        Keyboard keys;
+        auto button=display.approximate_button();
+        auto action=menu.hit(display,button.x+button.w/2,button.y+button.h/2);
+        if (action!="Approx" || keys.apply(action,draft)) return "approx touch region";
+        for (auto k:{"1","/","3","+","1","/","6"}) draft.press(k);
+        menu.route("Menu");
+        if (!menu.route(action).empty() || !menu.open()) return "disabled under menu";
+        menu.route("Escape");
+        keys.apply(menu.route(action),draft);
+        if (draft.history.size()!=1 || draft.history.back().input!="1/3+1/6" ||
+            !draft.history.back().approximate || draft.result!="0.5") return "approx answer";
+        if (Session::current().evaluate("ans()").text!="0.5") return "approx ans";
+        auto sheet=compose(draft,display.width,display.paper_height());
+        auto answer=std::find_if(sheet.lines.begin(),sheet.lines.end(),
+                                 [](const SheetLine& l){return l.kind==RowKind::answer;});
+        if (answer==sheet.lines.end() || !answer->approx_width ||
+            !sheet.tap(draft,answer->approx_left(),answer->axis) || !answer->selected(draft))
+            return "approx answer hit";
+        draft.press("Enter");
+        if (draft.input!="0.5" || draft.cursor!=3) return "approx marker copied";
+        draft.press("Clear");
+        draft.recall(0,false);
+        draft.press("Enter");
+        if (draft.history.size()!=2 || draft.history.back().approximate || draft.result!="1/2")
+            return "exact recall after approx";
+    }
     return nullptr;
 }
 

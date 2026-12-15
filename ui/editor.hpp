@@ -23,6 +23,7 @@ struct Layout;
 struct Calculation {
     using Text=std::basic_string<char,std::char_traits<char>,StorageAllocator<char>>;
     Text input, answer;
+    bool approximate=false; // Presentation metadata, not part of either editable expression.
     std::vector<int> fraction_bars;
     Calculation(std::string_view expression,std::string_view result,const std::vector<int>& bars={})
         : input(expression), answer(result), fraction_bars(bars) {}
@@ -50,6 +51,7 @@ struct Editor {
     bool error = false;
     void press(const std::string& key);
     void recall(size_t index, bool answer);
+    bool can_approximate() const { return !input.empty() && !selection; }
     bool can_undo() const { return !undo_steps.empty(); }
     bool can_redo() const { return !redo_steps.empty(); }
     void reset_draft(); // End the draft, including its undo history.

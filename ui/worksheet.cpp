@@ -53,13 +53,16 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         const auto& entry=editor.history[i-1];
         int size=i==editor.history.size() && editor.latest_large ? 32 : 26;
         y-=6;
-        auto answer=entry.answer.size()>Editor::limit ? plain(entry.answer,size,available,true)
-                                                      : layout(entry.answer,true,size,nullptr,true,available);
+        const int prefix=entry.approximate ? size : 0;
+        const int answer_width=std::max(1,available-prefix);
+        auto answer=entry.answer.size()>Editor::limit ? plain(entry.answer,size,answer_width,true)
+                                                      : layout(entry.answer,true,size,nullptr,true,answer_width);
         auto expression=layout(entry.input,false,size,&entry.fraction_bars,true,available);
         // Leave both tap targets intact and a small inactive gap between them.
         constexpr int gap=2*SheetLine::padding+8;
-        if (expression.width+gap+answer.width>available) {
+        if (expression.width+gap+prefix+answer.width>available) {
             append(RowKind::answer,i-1,std::move(answer));
+            sheet.lines.back().approx_width=prefix;
             append(RowKind::expression,i-1,std::move(expression));
             continue;
         }
@@ -70,7 +73,7 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         const int band=std::max(40,above+below+10);
         const int axis=y-band+(band-above-below)/2+above;
         const int right=margin+available-answer.width;
-        sheet.lines.push_back({RowKind::answer,i-1,std::move(answer),right,axis,y-band,y});
+        sheet.lines.push_back({RowKind::answer,i-1,std::move(answer),right,axis,y-band,y,prefix});
         sheet.lines.push_back({RowKind::expression,i-1,std::move(expression),margin,axis,y-band,y});
         y-=band;
     }
@@ -124,7 +127,8 @@ bool SheetLine::contains(int px,int py) const {
     const auto* row=math.row_at(py-axis);
     int left=x+(row ? row->x : 0);
     int width=row ? row->width : math.width;
-    return px>=left-padding && px<left+width+padding;
+    const int prefix=(!row || row==&math.rows.front()) ? approx_width : 0;
+    return px>=left-prefix-padding && px<left+width+padding;
 }
 
 bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {

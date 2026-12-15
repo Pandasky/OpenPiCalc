@@ -333,6 +333,8 @@ bool Editor::history_key(const std::string& key) {
 }
 
 void Editor::press(const std::string& key) {
+    const bool approximate=key=="Approx";
+    if (approximate && !can_approximate()) return;
     if (history_key(key)) return;
     if (key=="Undo" || key=="Redo") {
         auto& from=key=="Undo" ? undo_steps : redo_steps;
@@ -351,7 +353,7 @@ void Editor::press(const std::string& key) {
         from.pop_back();
         return;
     }
-    if (key == "Enter") {
+    if (key == "Enter" || approximate) {
         try {
             if (input.empty()) return;
             if (const char* missing=focus_missing_field(*this)) {
@@ -365,7 +367,9 @@ void Editor::press(const std::string& key) {
                 error=true;
                 return;
             }
-            auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars));
+            item.approximate=approximate;
+            auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars),
+                approximate ? Session::Evaluation::approximate : Session::Evaluation::standard);
             if (value.ok) {
                 item.answer=value.text;
                 history.push_back(std::move(item));

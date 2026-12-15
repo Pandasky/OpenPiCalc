@@ -15,6 +15,7 @@ struct Workspace {
     int tabs_top() const { return keys_top()-(physical ? 0 : 72); }
     int paper_height() const { return tabs_top()-bar(); }
     Bounds paper() const { return {0,bar(),width,paper_height()}; }
+    Bounds approximate_button() const { return {width-300,0,108,bar()}; }
     Bounds tab(int index) const;
     Bounds key(int row,int col,int columns) const;
     std::string_view header_hit(int x,int y) const;
