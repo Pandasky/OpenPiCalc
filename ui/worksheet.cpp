@@ -97,6 +97,15 @@ Worksheet compose(const Editor& editor,int width,int height,int scroll) {
 Worksheet vertical_sheet(const Editor& editor,int width,int height) {
     return compose_rows(editor,width,height,0,true);
 }
+int Worksheet::reveal_selection(const Editor& editor,int height,int previous_scroll) const {
+    int offset=std::clamp(previous_scroll,0,scroll_limit);
+    for (const auto& line:lines) if (line.selected(editor)) {
+        if (line.bottom+offset>height) offset=height-line.bottom;
+        if (line.top+offset<0) offset=-line.top;
+        break;
+    }
+    return std::clamp(offset,0,scroll_limit);
+}
 const SheetLine* Worksheet::row_at(int x,int y) const {
     for (const auto& line:lines) {
         if (line.contains(x,y)) return &line;

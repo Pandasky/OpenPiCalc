@@ -1,5 +1,6 @@
 #pragma once
 
+#include "a164.hpp"
 #include "../../../core/session.hpp"
 #include "../../../ui/keyboard.hpp"
 #include "../../../ui/worksheet.hpp"
@@ -7,16 +8,80 @@
 
 namespace openpicalc::diagnostics {
 // Use fresh drafts and the same keyboard, worksheet coordinates and Giac session as the UI.
+inline const char* check_input_modes() {
+    using namespace ui;
+    const Workspace portrait{720,1280,false}, landscape{1280,720,true};
+    Keyboard keys;
+    if (portrait.paper_height()!=592 || landscape.paper_height()!=664 ||
+        !landscape.paper().contains(100,719) || !keys.hit(landscape,100,719).empty() ||
+        keys.hit(portrait,70,1279)!="0" || keys.hit(portrait,719,1279)!="Enter" ||
+        !keys.hit(portrait,70,655).empty() || keys.hit(portrait,650,660)!="Redo")
+        return "touch regions";
+    Editor ed;
+    ed.history.push_back({"2*x+3","2*x+3"});
+    for (auto k:{"Frac","1","Next","2"}) ed.press(k);
+    const int original=ed.cursor;
+    const auto before=compose(ed,720,592);
+    if (before.lines.empty() || before.lines.front().kind!=RowKind::draft) return "portrait draft";
+    struct Sim {
+        bool wired=false;
+        uint8_t raw=0xff;
+        bool read(uint8_t reg,uint8_t& data) {
+            if (!wired) return false;
+            data=reg==0xff ? 0x6d : reg==0xfe ? 1 : reg==2 ? (raw!=0xff) : reg==0x20 ? raw : 0;
+            return true;
+        }
+        bool normal() { return true; }
+    } bus;
+    tab5::A164 device;
+    auto tick=[&](int64_t time,uint8_t raw=0xff) {
+        bus.raw=raw;
+        device.poll(time,bus,[&](const std::string& key){ ed.press(key); });
+    };
+    tick(0);
+    bus.wired=true;
+    tick(200000);
+    if (device.attached) return "unconfirmed attachment";
+    tick(280000);
+    if (!device.attached || ed.cursor!=original) return "detect";
+    tick(300000,0x83); // 3
+    tick(310000,0x03); // release
+    if (ed.input!="(1)/(23)") return "matrix press";
+    tick(320000,0xc0); tick(330000,0xc2); // Ctrl+Z
+    if (ed.input!="(1)/(2)" || !ed.can_redo()) return "undo";
+    tick(340000,0xa6); tick(350000,0x40); // Ctrl+Y and Ctrl up
+    if (ed.input!="(1)/(23)" || ed.cursor!=original+1) return "redo";
+    tick(360000,0xbb); tick(370000,0xb1); tick(380000,0xca); // Up, Aa+Left
+    if (!ed.selection || ed.selection->end()!=4) return "history selection";
+    auto wide=compose(ed,1280,664);
+    if (std::none_of(wide.lines.begin(),wide.lines.end(),
+                     [&](const SheetLine& line){ return line.selected(ed); })) return "landscape selection";
+    bus.wired=false;
+    tick(400000); tick(480000);
+    if (!device.attached) return "unstable unplug";
+    tick(560000);
+    if (device.attached || device.modifiers || !ed.selection ||
+        ed.selection->end()!=4 || ed.cursor!=original+1) return "restore portrait";
+    ed.press("Escape");
+    keys.apply(keys.hit(portrait,600,690),ed);
+    if (ed.input!="(1)/(2)" || ed.cursor!=original || ed.history.size()!=1 ||
+        ed.fraction_bars!=std::vector<int>{3}) return "touch undo after unplug";
+    keys.apply("Redo",ed);
+    ed.press("Undo"); ed.press("7");
+    if (ed.can_redo() || ed.input!="(1)/(27)") return "redo branch";
+    return nullptr;
+}
+
 inline const char* check_draft_operators() {
     ui::Keyboard keys;
-    for (int row:{1,2,3}) { // Multiply, subtract and add on the numeric keyboard.
+    for (int row:{3,4,5}) { // Multiply, subtract and add on the numeric keyboard.
         ui::Editor editor;
         editor.press("2");
         keys.activate(row,3,editor);
         const auto draft=editor.draft_layout();
         if (draft.marks.size()!=2 || draft.marks.back().kind==ui::Mark::slot)
             return "unexpected box after operator";
-        if (row==1 && draft.marks.back().kind!=ui::Mark::times) return "draft multiplication sign";
+        if (row==3 && draft.marks.back().kind!=ui::Mark::times) return "draft multiplication sign";
         if (draft.caret(editor.cursor).x!=draft.width) return "caret after operator";
         editor.press("3");
         editor.press("Del");
@@ -30,8 +95,8 @@ inline const char* check_product_recall() {
     ui::Keyboard keys;
     for (auto key:{"2","*","x","Enter","Up","Enter"}) editor.press(key);
     if (editor.input!="2*x" || editor.cursor!=3) return "recall product answer";
-    keys.activate(1,3,editor); // Multiply
-    keys.activate(2,2,editor); // 3
+    keys.activate(3,3,editor); // Multiply
+    keys.activate(4,2,editor); // 3
     const auto mixed=editor.draft_layout();
     if (editor.input!="2*x*3" || editor.cursor!=5 || mixed.marks.size()!=5 ||
         mixed.marks[1].kind!=ui::Mark::dot || mixed.marks[3].kind!=ui::Mark::times)
@@ -116,8 +181,8 @@ inline const char* check_expand_recall(int width,int height) {
     ui::Keyboard keys;
     for (auto key:{"factor","x","Power","2","Next","-","1","Enter"}) editor.press(key);
     if (editor.result!="(x-1)*(x+1)") return "factor source";
-    keys.activate(0,7,editor); // Funcs
-    keys.activate(0,5,editor); // expand
+    keys.select("Functions");
+    keys.activate(1,0,editor); // expand
     if (keys.page()!=ui::Keyboard::Page::numbers || editor.input!="expand()" ||
         editor.cursor!=7 || !editor.result.empty()) return "catalog template";
 
@@ -136,13 +201,13 @@ inline const char* check_expand_recall(int width,int height) {
         return "select without insertion";
     if (!tap_answer() || editor.selection || editor.input!="expand((x-1)*(x+1))" || editor.cursor!=int(editor.input.size())-1)
         return "recall factor answer";
-    keys.activate(3,6,editor); // Undo
+    keys.apply("Undo",editor); // Undo
     if (editor.input!="expand()" || editor.cursor!=7 || editor.history.size()!=1)
         return "undo recalled answer";
     if (!tap_answer()) return "repeat recall";
-    keys.activate(3,7,editor); // Confirm the selection without submitting.
+    keys.activate(5,4,editor); // Confirm the selection without submitting.
     if (editor.input!="expand((x-1)*(x+1))" || editor.history.size()!=1) return "confirm selection";
-    keys.activate(3,7,editor); // Enter
+    keys.activate(5,4,editor); // Enter
     if (editor.error || editor.result!="x^2-1" || editor.history.size()!=2 || editor.can_undo())
         return "expanded result";
     return nullptr;
@@ -192,10 +257,10 @@ inline const char* check_fraction_undo() {
     const auto bars=editor.fraction_bars;
     keys.activate(3,4,editor); // Clear
     if (!editor.input.empty()) return "clear fraction";
-    keys.activate(3,6,editor); // Undo
+    keys.apply("Undo",editor); // Undo
     if (editor.input!="(12)/(345)" || editor.fraction_bars!=bars || editor.cursor!=cursor ||
         editor.draft_layout().caret(cursor).y<=0) return "restore denominator caret";
-    keys.activate(3,7,editor); // Enter
+    keys.activate(5,4,editor); // Enter
     if (editor.error || editor.result!="4/115") return "restored fraction result";
     return nullptr;
 }

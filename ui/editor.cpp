@@ -178,16 +178,22 @@ Layout Editor::draft_layout(int width) const {
     return draft;
 }
 
+Editor::SavedDraft Editor::snapshot() const {
+    return {recalled_dots,input,fraction_bars,cursor,latest_large,
+            latest_large && !error && !result.empty() && !history.empty()};
+}
+
 void Editor::remember_edit() {
-    SavedDraft previous{recalled_dots,input,fraction_bars,cursor,latest_large,
-                        latest_large && !error && !result.empty() && !history.empty()};
+    auto previous=snapshot();
     if (undo_steps.size()==undo_limit) undo_steps.erase(undo_steps.begin());
     undo_steps.push_back(std::move(previous));
+    redo_steps.clear();
 }
 
 void Editor::reset_draft() {
     selection.reset();
     undo_steps.clear();
+    redo_steps.clear();
     recalled_dots.reset();
     input.clear();
     fraction_bars.clear();
@@ -314,9 +320,11 @@ bool Editor::history_key(const std::string& key) {
         // Undo of a draft must never revive a deleted answer or use its predecessor.
         latest_large=false;
         if (!error) result.clear();
-        for (auto& step:undo_steps) {
-            step.resume_answer=false;
-            step.latest_large=false;
+        for (auto* stack:{&undo_steps,&redo_steps}) {
+            for (auto& step:*stack) {
+                step.resume_answer=false;
+                step.latest_large=false;
+            }
         }
     }
     history.erase(history.begin()+selected.index);
@@ -325,9 +333,12 @@ bool Editor::history_key(const std::string& key) {
 
 void Editor::press(const std::string& key) {
     if (history_key(key)) return;
-    if (key == "Undo") {
-        if (!can_undo()) return;
-        auto& previous=undo_steps.back();
+    if (key=="Undo" || key=="Redo") {
+        auto& from=key=="Undo" ? undo_steps : redo_steps;
+        auto& to=key=="Undo" ? redo_steps : undo_steps;
+        if (from.empty()) return;
+        to.push_back(snapshot());
+        auto& previous=from.back();
         if (previous.resume_answer) result=history.back().answer;
         else result.clear();
         recalled_dots=previous.recalled_dots;
@@ -336,7 +347,7 @@ void Editor::press(const std::string& key) {
         cursor=previous.cursor;
         latest_large=previous.latest_large;
         error=false;
-        undo_steps.pop_back();
+        from.pop_back();
         return;
     }
     if (key == "Enter") {

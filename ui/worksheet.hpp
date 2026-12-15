@@ -19,6 +19,7 @@ struct Worksheet {
     int scroll = 0;
     int scroll_limit = 0;
     static constexpr int margin=24;
+    int reveal_selection(const Editor& editor,int height,int previous_scroll) const;
     const SheetLine* row_at(int x,int y) const;
     bool tap(Editor& editor, int x, int y) const;
 };

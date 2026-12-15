@@ -61,6 +61,18 @@ Session& Session::current() {
     return session;
 }
 
+#ifndef OPENPICALC_RAW_GIAC
+Session::Angle Session::angle() const {
+    const auto* ctx=reinterpret_cast<const giac::context*>(caseval("caseval contextptr"));
+    const int mode=giac::angle_mode(ctx);
+    return mode==0 ? Angle::radians : mode==1 ? Angle::degrees : Angle::gradians;
+}
+void Session::set_angle(Angle unit) {
+    const auto* ctx=reinterpret_cast<const giac::context*>(caseval("caseval contextptr"));
+    giac::angle_mode(unit==Angle::radians ? 0 : unit==Angle::degrees ? 1 : 2,ctx);
+}
+#endif
+
 Result Session::evaluate(const std::string& expression) {
     if (expression.empty() || expression.find('\0') != std::string::npos)
         return {false, "invalid input"};

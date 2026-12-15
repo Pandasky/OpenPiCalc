@@ -35,7 +35,7 @@ with device:
             device.write(b":ui\n")
             line = device.readline().decode(errors="replace").strip()
             if line.startswith("M2 "):
-                status = re.search(r"\bframes=(\d+) .*\bcaret=(on|off|hidden) paints=(\d+)$", line)
+                status = re.search(r"\bframes=(\d+) .*\bcaret=(on|off|hidden) paints=(\d+)\b", line)
                 if not status:
                     raise SystemExit("Firmware does not report caret and paint counters")
                 frame, phase, paints = status.groups()
@@ -102,6 +102,7 @@ with device:
             "M2EDIT fraction=4/115",
             "DRAFTWRAP result=1",
             "HISTORY 100/32 PASS",
+            "MODES SIM PASS",
             "M2EDIT PASS",
         )
         deadline = time.monotonic() + 15
@@ -113,7 +114,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "M2EDIT")):
+                if line.startswith(("ERROR", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")
@@ -145,8 +146,10 @@ with device:
         if line and line != last_status:
             print(line, flush=True)
         if line.startswith("M2 "):
-            if not line.startswith("M2 1280x720 touch=attached "):
-                raise SystemExit(1)
+            portrait = line.startswith("M2 720x1280 touch=attached ") and " keyboard=touch angle=" in line
+            docked = line.startswith("M2 1280x720 touch=attached ") and " keyboard=A164 angle=" in line
+            if not (portrait or docked):
+                raise SystemExit("Unexpected screen geometry, touch or keyboard mode")
             last_status = line
             if not args.watch:
                 break

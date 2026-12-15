@@ -13,6 +13,11 @@ class Session {
 public:
     static Session& current();
     Result evaluate(const std::string& expression);
+#ifndef OPENPICALC_RAW_GIAC
+    enum class Angle { radians, degrees, gradians };
+    Angle angle() const;
+    void set_angle(Angle unit);
+#endif
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 

@@ -2,19 +2,53 @@
 #include "editor.hpp"
 
 namespace openpicalc::ui {
+// Layout and hit-testing use the same half-open pixel bounds.
+struct Bounds {
+    int x,y,w,h;
+    bool contains(int px,int py) const { return px>=x && px<x+w && py>=y && py<y+h; }
+};
+struct Workspace {
+    int width,height;
+    bool physical;
+    int bar() const { return physical ? 56 : 64; }
+    int keys_top() const { return physical ? height : height-552; }
+    int tabs_top() const { return keys_top()-(physical ? 0 : 72); }
+    int paper_height() const { return tabs_top()-bar(); }
+    Bounds paper() const { return {0,bar(),width,paper_height()}; }
+    Bounds tab(int index) const;
+    Bounds key(int row,int col,int columns) const;
+    std::string_view header_hit(int x,int y) const;
+};
+
+// Touch and physical arrows share the same menu and focus.
+struct Toolbar {
+    struct Item { const char* title; const char* action; };
+    enum class Panel { closed, scratch, edit, status, math, algebra, calculus };
+    Panel panel=Panel::closed;
+    int focus=0;
+    bool open() const { return panel!=Panel::closed; }
+    int count() const;
+    Item item(int row) const;
+    Bounds row_bounds(const Workspace& view,int row) const;
+    std::string_view hit(const Workspace& view,int x,int y) const;
+    // Returns only actions intended for the session or editor.
+    std::string_view route(std::string_view action);
+};
+
 class Keyboard {
 public:
-    static constexpr int rows = 4, columns = 8;
     enum class Page { numbers, letters, catalog };
     Page page() const { return current; }
-    static constexpr int tab_count = 3;
-    static constexpr Page tabs[tab_count] = {Page::numbers, Page::letters, Page::catalog};
-    static const char* tab_label(Page page);
-    void tap_tab(int x, int width);
-    const char* label(int row, int col) const;
-    // Returns true when the expression or its result needs redrawing.
-    bool activate(int row, int col, Editor& editor);
+    static constexpr int rows=6, tab_count=5;
+    int columns() const { return current==Page::letters ? 6 : 5; }
+    static const char* tab_label(int index);
+    static const char* tab_label(Page page) { return tab_label(int(page)); }
+    const char* label(int row,int col) const;
+    std::string_view hit(const Workspace& view,int x,int y) const;
+    bool select(std::string_view action);
+    bool apply(std::string_view action,Editor& editor);
+    bool activate(int row,int col,Editor& editor) { return apply(label(row,col),editor); }
 private:
-    Page current = Page::numbers;
+    Page current=Page::numbers;
 };
 }

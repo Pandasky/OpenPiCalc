@@ -51,6 +51,7 @@ struct Editor {
     void press(const std::string& key);
     void recall(size_t index, bool answer);
     bool can_undo() const { return !undo_steps.empty(); }
+    bool can_redo() const { return !redo_steps.empty(); }
     void reset_draft(); // End the draft, including its undo history.
 
 private:
@@ -64,7 +65,8 @@ private:
         bool latest_large, resume_answer;
     };
     static constexpr size_t undo_limit = 8;
-    std::vector<SavedDraft> undo_steps;
+    std::vector<SavedDraft> undo_steps, redo_steps;
+    SavedDraft snapshot() const;
     void remember_edit();
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);

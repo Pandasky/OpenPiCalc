@@ -216,12 +216,12 @@ void product_cursor_checks(const Editor& recalled) {
     arrows.press("Right");
     check(arrows.cursor==right.cursor,"Right crosses sign in a single step");
 
-    keys.activate(2,2,left); // 3
+    keys.activate(4,2,left); // 3
     check(left.input=="23*x" && left.cursor==2,"insert 3 before sign to extend coefficient");
     left.press("Enter");
     check(left.result=="23*x","Giac evaluates insertion before sign as 23*x");
 
-    keys.activate(2,2,right);
+    keys.activate(4,2,right);
     check(right.input=="2*3x" && right.cursor==3,"insert 3 after sign before x");
     right.press("Enter");
     check(right.result=="6*x" && right.history.back().input=="2*3*x" &&
@@ -384,9 +384,9 @@ void history_hit_checks() {
 void draft_undo_checks() {
     Editor ed;
     Keyboard keys;
-    auto undo=[&] { keys.activate(3,6,ed); };
-    check(std::string(keys.label(3,6))=="Undo","numeric keyboard contains Undo beside Del");
-    check(!keys.activate(3,6,ed),"unavailable Undo ignores a tap");
+    auto undo=[&] { keys.apply("Undo",ed); };
+    check(std::string(Keyboard::tab_label(3))=="Undo","Undo is on the permanent keyboard strip");
+    check(!keys.apply("Undo",ed),"unavailable Undo ignores a tap");
     for (auto key:{"Frac","1","2","Next","3","4","5"}) ed.press(key);
     int caret=ed.cursor;
     auto bars=ed.fraction_bars;
@@ -399,7 +399,7 @@ void draft_undo_checks() {
           "submit restored fraction as an exact result and end its draft");
     ed.press("Left"); ed.press("Del"); undo();
     check(ed.input=="(12)/(345)" && ed.cursor==caret-1,"undo mid-field deletion restores its insertion point");
-    ed.press("Next"); keys.tap_tab(640,1280); keys.tap_tab(1,1280); undo();
+    ed.press("Next"); keys.select("ABC"); keys.select("123 + -"); undo();
     check(ed.input=="(12)/(34)" && ed.cursor==caret-1,"field navigation and tab changes consume no undo steps");
     ed.press("Enter"); undo();
     check(ed.history.size()==1 && ed.result=="6/17" && ed.input.empty(),"successful Enter starts a new undo history");
@@ -591,7 +591,7 @@ void function_field_checks() {
 
     Keyboard keyboard;
     Editor menu;
-    keyboard.activate(0,7,menu); keyboard.activate(0,1,menu);
+    keyboard.select("Functions"); keyboard.activate(0,1,menu);
     check(menu.input=="diff(,)" && menu.cursor==5 && menu.history.empty(),"catalogue diff opens two slots at expression");
     auto view=menu.draft_layout();
     for (const Field& f:view.fields)
@@ -892,7 +892,95 @@ void polynomial_checks() {
     check(!error,error ? error : "shared polynomial and bypass cases");
 }
 
+void keyboard_dock_checks() {
+    const Workspace touch{720,1280,false}, wide{1280,720,true};
+    Toolbar bar;
+    auto tap=[&](int x,int y) { return bar.route(bar.hit(touch,x,y)); };
+    check(tap(95,22).empty() && tap(95,84).empty() && tap(95,90)=="Undo" && !bar.open(),
+          "Scratchpad > Edit > Undo returns one editor action");
+    check(tap(590,32)=="Angle" && tap(689,32).empty() && bar.panel==Toolbar::Panel::status &&
+          tap(689,195).empty() && bar.open() && tap(36,994).empty() && !bar.open(),
+          "status rows and dismissal never dispatch underlying keys");
+    bar.route(bar.hit(wide,34,25)); bar.route("Down"); bar.route("Enter");
+    check(bar.route("Enter")=="diff" && !bar.open(),"wide math menu selects Calculus by arrow and Enter");
+    bar.route("Menu"); bar.route("Enter");
+    Editor ed;
+    Keyboard soft;
+    soft.apply(bar.route("Enter"),ed);
+    check(ed.input=="factor()" && ed.cursor==7 && ed.history.empty(),"Algebra inserts a template, without solving");
+    for (auto tab:{"123 + -","ABC","Functions"}) {
+        soft.select(tab);
+        bool ok=true;
+        for (int r=0;r<Keyboard::rows;++r) for (int c=0;c<soft.columns();++c) {
+            auto b=touch.key(r,c,soft.columns());
+            ok&=soft.hit(touch,b.x,b.y)==soft.label(r,c) &&
+                soft.hit(touch,b.x+b.w-1,b.y+b.h-1)==soft.label(r,c) &&
+                soft.hit(wide,b.x,b.y).empty();
+        }
+        check(ok,"portrait key corners and landscape keyboard exclusion");
+    }
+    struct Queue {
+        uint8_t addr=0x6c, version=1, mode=1;
+        int writes=0;
+        std::vector<uint8_t> events;
+        bool read(uint8_t reg,uint8_t& value) {
+            switch (reg) {
+            case 0xff: value=addr; break;
+            case 0xfe: value=version; break;
+            case 0x10: value=mode; break;
+            case 2: value=uint8_t(events.size()); break;
+            case 0x20:
+                if (events.empty()) return false;
+                value=events.front();
+                events.erase(events.begin());
+                break;
+            default: return false;
+            }
+            return true;
+        }
+        bool normal() { ++writes; mode=0; return true; }
+    } bus;
+    openpicalc::tab5::A164 device;
+    auto tick=[&](int64_t us) {
+        device.poll(us,bus,[&](const std::string& action){ ed.press(action); });
+    };
+    tick(0); bus.addr=0x6d; bus.version=0xff; tick(200000);
+    bus.version=1; bus.mode=7; tick(400000);
+    bus.mode=1; tick(600000); tick(679999);
+    check(!device.attached && !bus.writes,"wrong identity, invalid mode or a single hit leaves touch available");
+    bus.events={0xc3,0x43,0x96,0x82,0xa0,0x8b,0x81,0x9a,0xbd};
+    tick(680000);
+    check(device.attached && bus.writes==1 && bus.events.size()==9,
+          "confirm and read back Normal before draining first physical key");
+    tick(690000);
+    check(ed.input=="factor(x^(2)-1)" && ed.history.empty() && bus.events.size()==1,
+          "queue drains at most eight events per poll and ignores release");
+    tick(700000);
+    check(ed.history.size()==1 && ed.result=="(x-1)*(x+1)",
+          "physical Enter evaluates factor template in the same Giac session");
+    bus.events={0x89,0xb0,0x98,0x30,0x85,0x8d,0xad,0xff};
+    tick(710000);
+    check(ed.input=="9" && ed.fraction_bars.empty(),"Sym+* enters slash and two deletes leave 9");
+    bus.events={0xc0,0xc2,0x40,0xc0,0xa6,0x40};
+    tick(720000);
+    check(ed.input=="9" && ed.cursor==1 && !ed.can_redo(),"physical undo/redo retains the single digit");
+    for (int i=1;i<100;++i) ed.history.push_back({"1234","1234"});
+    ed.select_history(0,true);
+    for (auto geometry:{wide,touch}) {
+        auto sheet=vertical_sheet(ed,geometry.width,geometry.paper_height());
+        auto offset=sheet.reveal_selection(ed,geometry.paper_height(),0);
+        const auto& answer=row(sheet,RowKind::answer,0);
+        check(answer.selected(ed) && answer.top+offset>=0 && answer.bottom+offset<=geometry.paper_height(),
+              "reflow keeps the oldest selected answer visible");
+        ed.select_history(99,false);
+        auto next=sheet.reveal_selection(ed,geometry.paper_height(),offset);
+        check(row(sheet,RowKind::expression,99).bottom+next<=geometry.paper_height(),
+              "navigation scrolls the newest selected input into view");
+        ed.select_history(0,true);
+    }
+}
 int main() {
+    keyboard_dock_checks();
     polynomial_checks();
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
@@ -959,36 +1047,55 @@ int main() {
     }
     check(aligned,"vertical translation matches independent layout from newest to oldest");
     history_checks();
+    auto& cas=openpicalc::Session::current();
+    using Angle=openpicalc::Session::Angle;
+    cas.evaluate("17");
+    cas.set_angle(Angle::degrees);
+    check(cas.angle()==Angle::degrees && cas.evaluate("ans()").text=="17" &&
+          cas.evaluate("sin(30)").text=="1/2","DEG changes real math, preserves previous answer");
+    cas.set_angle(Angle::radians);
+    check(cas.angle()==Angle::radians && cas.evaluate("sin(pi/6)").text=="1/2",
+          "RAD restores exact trigonometry");
+    const auto mode_issue=openpicalc::diagnostics::check_input_modes();
+    check(!mode_issue,mode_issue ? mode_issue : "portrait and A164 landscape share draft and selections");
+    check(!openpicalc::diagnostics::check_expand_recall(720,592),"portrait expand from history");
+    check(!openpicalc::diagnostics::check_history_windows(720,592),"portrait 100/32 checks");
+    check(!openpicalc::diagnostics::check_long_draft(720,592),"portrait wraps long answers");
+    check(!openpicalc::diagnostics::check_long_draft(1280,664),"landscape wraps long answers");
     const auto history_issue=openpicalc::diagnostics::check_history_windows(1280,300);
     check(!history_issue,history_issue ? history_issue : "100 rows, 32 CAS pairs, edit oldest fraction and roll over");
     Keyboard keys;
     Editor from_keys;
-    for (int start : {100,640,1050}) {
-        keys.tap_tab(start,1280);
-        keys.tap_tab(1,1280);
-        check(keys.page()==Keyboard::Page::numbers && std::string(keys.label(2,3))=="-",
+    const Workspace touch{720,1280,false};
+    for (int start:{100,240,450}) {
+        keys.select(keys.hit(touch,start,678));
+        keys.select(keys.hit(touch,1,678));
+        check(keys.page()==Keyboard::Page::numbers && std::string(keys.label(4,3))=="-",
               "fixed left tab returns to digits and operators");
     }
-    keys.tap_tab(640,1280);
+    keys.select("ABC");
     keys.activate(0,5,from_keys);
-    keys.tap_tab(120,1280);
-    keys.activate(2,4,from_keys);
-    keys.activate(2,1,from_keys);
+    keys.select("123 + -");
+    keys.activate(0,3,from_keys);
+    keys.activate(4,1,from_keys);
     check(from_keys.input=="f^(2)","letter then exponent template and digit across fixed tabs");
     from_keys.press("Clear");
-    keys.activate(1,7,from_keys); // ABC
-    for (const auto& key : {std::pair{0,5},{0,0},{0,2},{2,5},{2,0},{2,3},{1,7},{0,7}})
-        keys.activate(key.first,key.second,from_keys); // factor( then 123
-    for (const auto& key : {std::pair{1,6},{2,4},{2,1},{2,7},{2,3},{2,0}})
-        keys.activate(key.first,key.second,from_keys); // x^2-1
+    keys.select("ABC");
+    for (const auto& key : {std::pair{0,5},{0,0},{0,2},{3,1},{2,2},{2,5},{4,2}})
+        keys.activate(key.first,key.second,from_keys); // factor(
+    keys.select("123 + -");
+    auto argument=[&] {
+        for (const auto& key : {std::pair{1,0},{0,3},{4,1},{0,4},{4,3},{4,0}})
+            keys.activate(key.first,key.second,from_keys);
+    };
+    argument();
     std::string typed=from_keys.input;
     keys.activate(3,4,from_keys); // Clear
-    keys.activate(0,7,from_keys); // Funcs
-    keys.activate(0,0,from_keys); // factor
-    for (const auto& key : {std::pair{1,6},{2,4},{2,1},{2,7},{2,3},{2,0}})
-        keys.activate(key.first,key.second,from_keys);
+    keys.select("Functions");
+    keys.activate(0,0,from_keys);
+    argument();
     check(typed=="factor(x^(2)-1)" && from_keys.input==typed && from_keys.result.empty(),"keyboard pages produce same unevaluated input");
-    keys.activate(3,7,from_keys);
+    keys.activate(5,4,from_keys);
     check(from_keys.result=="(x-1)*(x+1)","onscreen Enter invokes Giac");
     Editor direct, menu;
     type(direct,"factor(x^2-1)");
@@ -1047,7 +1154,7 @@ int main() {
     for (bool outside : {false,true}) {
         Editor root;
         root.press("sqrt"); root.press("Frac"); root.press("9");
-        keys.activate(0,6,root); root.press("4");
+        keys.activate(0,4,root); root.press("4");
         check(root.input=="sqrt((9)/(4))" && root.history.empty(),"Next fills denominator without evaluating");
         root.press("Right");
         view=root.draft_layout();

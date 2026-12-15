@@ -1,4 +1,5 @@
 #include "touch.hpp"
+#include "a164.hpp"
 #include "editor.hpp"
 #include "keyboard.hpp"
 #include "worksheet.hpp"
@@ -31,7 +32,30 @@ void free_storage(void* p) noexcept { heap_caps_free(p); }
 
 namespace {
 using namespace openpicalc::ui;
+using openpicalc::Session;
+using openpicalc::tab5::A164;
 M5GFX screen;
+A164 dock;
+struct KeyboardBus {
+    bool ready=false;
+    bool read(uint8_t reg,uint8_t& data) {
+        return lgfx::i2c::transactionWriteRead(0,A164::address,&reg,1,&data,1,100000).has_value();
+    }
+    bool normal() {
+        return lgfx::i2c::writeRegister8(0,A164::address,A164::mode_reg,0,0,100000).has_value();
+    }
+} keyboard_bus;
+Workspace view() { return {screen.width(),screen.height(),dock.attached}; }
+Toolbar toolbar;
+char voltage[16]="N/A";
+void read_voltage() {
+    // INA226 bus voltage, not an estimated charge percentage.
+    uint8_t reg=2, data[2]={};
+    if (lgfx::i2c::transactionWriteRead(1,0x41,&reg,1,data,2,100000).has_value() && !(data[0]&0x80)) {
+        int mv=((data[0]<<8)+data[1])*5/4;
+        std::snprintf(voltage,sizeof(voltage),"%d.%02d V",mv/1000,(mv%1000)/10);
+    } else std::strcpy(voltage,"N/A");
+}
 lgfx::Panel_DSI* dpi=nullptr;
 openpicalc::DisplayPages page_ring;
 void* buffers[3]={};
@@ -44,7 +68,9 @@ uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
     bool initialized=false;
-    bool undo_available=false;
+    bool undo_available=false, redo_available=false;
+    uint8_t modifiers=0;
+    Session::Angle angle=Session::Angle::radians;
     bool current=false; // Same worksheet and keyboard as the last submitted frame.
     bool caret_on=false;
     Keyboard::Page keys=Keyboard::Page::numbers;
@@ -63,13 +89,10 @@ int press_x=0, press_y=0, previous_x=0, previous_y=0;
 enum class Drag { none, vertical, ignored, selection };
 Drag drag=Drag::none;
 Keyboard keys;
-bool held=false;
+bool held=false, wait_release=false;
 unsigned taps=0;
-constexpr int cols=Keyboard::columns, rows=Keyboard::rows;
 constexpr uint32_t bg=0x101d27u, ink=0xedf3f1u, dim=0x9fb9beu, accent=0x73e5cfu;
 
-int keyboard_top() { return screen.height()/2; }
-int tabs_top() { return keyboard_top()-60; }
 void label(lgfx::LGFXBase& target,const char* text,int x,int y,float size,uint32_t color) {
     target.setTextSize(size);
     target.setTextColor(color);
@@ -101,8 +124,8 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
                                                        : std::string_view(editor.history[line.index].answer);
     const int size=line.math.plain_size, step=(6*size+4)/8;
     for (const auto& row:line.math.rows) {
-        if (axis+row.bottom<=0) continue;
-        if (axis+row.top>=tabs_top()) break;
+        if (axis+row.bottom<=view().bar()) continue;
+        if (axis+row.top>=view().tabs_top()) break;
         int x=line.x+row.x, y=axis+row.top;
         for (int i=row.begin;i<row.end;++i,x+=step) {
             if (text[i]=='*') screen.fillCircle(x+step/2,y+size/2,std::max(2,size/10),color);
@@ -122,8 +145,8 @@ void highlight_selection(const SheetLine& line,int axis) {
     const bool whole=range.begin()==0 && range.end()==int(text.size());
     if (!line.math.rows.empty() && (whole || line.math.plain_size)) {
         for (const auto& row:line.math.rows) {
-            if (axis+row.bottom<=0) continue;
-            if (axis+row.top>=tabs_top()) break;
+            if (axis+row.bottom<=view().bar()) continue;
+            if (axis+row.top>=view().tabs_top()) break;
             int x=line.x+row.x, width=row.width;
             if (!whole) {
                 int begin=std::max(row.begin,range.begin()), end=std::min(row.end,range.end());
@@ -152,13 +175,14 @@ void highlight_selection(const SheetLine& line,int axis) {
 
 bool paint_worksheet(PageState& page,bool show_caret) {
     bool in_view=false;
-    const int w=screen.width(), h=tabs_top(), shift=retained ? scroll : 0;
-    screen.setClipRect(0,0,w,h);
-    if (!page.initialized) screen.fillRect(0,0,w,h,bg);
+    const int w=screen.width(), h=view().paper_height(), top=view().bar();
+    const int shift=top+(retained ? scroll : 0);
+    screen.setClipRect(0,top,w,h);
+    if (!page.initialized) screen.fillRect(0,top,w,h,bg);
     else for (const auto& r:page.ink_bounds) screen.fillRect(r.x,r.y,r.w,r.h,bg);
     page.ink_bounds.clear();
     for (const auto& line : sheet.lines) {
-        if (line.bottom+shift+2<0 || line.top+shift>=h) continue;
+        if (line.bottom+shift+2<top || line.top+shift>=top+h) continue;
         const int axis=line.axis+shift;
         bool latest=editor.latest_large && line.index+1==editor.history.size();
         uint32_t color=latest || line.kind==RowKind::draft ? ink : dim;
@@ -186,7 +210,7 @@ bool paint_worksheet(PageState& page,bool show_caret) {
         if (line.kind==RowKind::draft && !editor.selection) {
             auto caret=line.math.caret(editor.cursor);
             int x=line.x+caret.x-2, y=axis+caret.y-caret.height/2;
-            in_view=x>=0 && x<w && y<h && y+caret.height>0;
+            in_view=x>=0 && x<w && y<top+h && y+caret.height>top;
             if (show_caret && in_view) screen.drawFastVLine(x,y,caret.height,accent);
         }
     }
@@ -194,15 +218,22 @@ bool paint_worksheet(PageState& page,bool show_caret) {
     return in_view;
 }
 void worksheet() {
-    sheet=compose(editor,screen.width(),tabs_top());
-    retained=false;
-    scroll=sheet.scroll;
+    const int h=view().paper_height();
+    if (editor.selection) {
+        sheet=vertical_sheet(editor,screen.width(),h);
+        retained=true;
+        scroll=sheet.reveal_selection(editor,h,scroll);
+    } else {
+        sheet=compose(editor,screen.width(),h);
+        retained=false;
+        scroll=sheet.scroll;
+    }
     dirty=true;
 }
 void slide(int dy) {
     if (!dy) return;
     if (!retained) {
-        sheet=vertical_sheet(editor,screen.width(),tabs_top());
+        sheet=vertical_sheet(editor,screen.width(),view().paper_height());
         retained=true;
     }
     int next=std::clamp(scroll+dy,0,sheet.scroll_limit);
@@ -210,11 +241,10 @@ void slide(int dy) {
     scroll=next;
 }
 void draw_key(int row,int col) {
-    int top=keyboard_top(), w=screen.width(), h=screen.height()-top;
     const char* key=keys.label(row,col);
     if (!*key) return;
-    int x=col*w/cols+3, y=top+row*h/rows+3;
-    int kw=(col+1)*w/cols-x-3, kh=top+(row+1)*h/rows-y-3;
+    auto box=view().key(row,col,keys.columns());
+    int x=box.x+3, y=box.y+3, kw=box.w-6, kh=box.h-6;
     bool enter=std::strcmp(key,"Enter")==0;
     screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
     int cx=x+kw/2, cy=y+kh/2;
@@ -234,29 +264,79 @@ void draw_key(int row,int col) {
         return;
     }
     int size=std::strlen(key)>4 ? 2 : 3;
-    const bool disabled=std::strcmp(key,"Undo")==0 && !editor.can_undo();
-    const uint32_t color=enter ? bg : (disabled ? 0x799198u : ink);
+    const uint32_t color=enter ? bg : ink;
     label(screen,key,x+(kw-int(std::strlen(key))*6*size)/2,y+(kh-8*size)/2,size,color);
 }
-void keyboard() {
-    int top=keyboard_top(), w=screen.width(), h=screen.height()-top;
-    int tab_y=tabs_top();
-    screen.fillRect(0,tab_y,w,top-tab_y,bg);
+void draw_tabs() {
+    const auto layout=view();
+    screen.fillRect(0,layout.tabs_top(),layout.width,layout.keys_top()-layout.tabs_top(),bg);
     for (int i=0;i<Keyboard::tab_count;++i) {
-        int left=i*w/Keyboard::tab_count, right=(i+1)*w/Keyboard::tab_count;
-        auto page=Keyboard::tabs[i];
-        bool active=keys.page()==page;
-        const char* name=Keyboard::tab_label(page);
-        screen.fillRoundRect(left+3,tab_y+3,right-left-6,top-tab_y-6,8,active ? accent : 0x344f60u);
-        label(screen,name,(left+right-int(std::strlen(name))*18)/2,tab_y+(top-tab_y-24)/2,3,active ? bg : ink);
+        const auto b=layout.tab(i);
+        const bool active=int(keys.page())==i;
+        screen.fillRoundRect(b.x+3,b.y+3,b.w-6,b.h-6,8,active ? accent : 0x344f60u);
+        const int cx=b.x+b.w/2, cy=b.y+b.h/2;
+        if (i<3) {
+            const char* name=Keyboard::tab_label(i);
+            label(screen,name,cx-int(std::strlen(name))*9,cy-12,3,active ? bg : ink);
+        } else {
+            const int dir=i==3 ? 1 : -1;
+            const auto color=(i==3 ? editor.can_undo() : editor.can_redo()) ? ink : 0x758990u;
+            for (int dy=-1;dy<=1;++dy) {
+                int y=cy-7+dy;
+                screen.drawLine(cx-dir*12,y,cx+dir*8,y,color);
+                screen.drawLine(cx-dir*12,y,cx-dir*4,y-8,color);
+                screen.drawLine(cx-dir*12,y,cx-dir*4,y+8,color);
+                screen.drawLine(cx+dir*8,y,cx+dir*14,y+6,color);
+                screen.drawLine(cx+dir*14,y+6,cx+dir*14,y+12,color);
+                screen.drawLine(cx+dir*14,y+12,cx+dir*8,y+18,color);
+                screen.drawLine(cx+dir*8,y+18,cx-dir*3,y+18,color);
+            }
+        }
     }
-    screen.fillRect(0,top,w,h,bg);
-    for (int row=0;row<rows;++row)
-        for (int col=0;col<cols;++col) draw_key(row,col);
+}
+const char* unit_name(Session::Angle angle) {
+    return angle==Session::Angle::radians ? "RAD" : angle==Session::Angle::degrees ? "DEG" : "GRD";
+}
+void draw_bar(Session::Angle unit) {
+    int h=view().bar(), cy=h/2, w=screen.width();
+    screen.fillRect(0,0,w,h,0x243b48u);
+    screen.fillRect(0,0,72,h,0x12232du);
+    screen.fillRect(0,h-3,72,3,accent);
+    screen.drawRoundRect(24,cy-15,24,30,4,accent);
+    screen.drawRect(28,cy-11,16,7,accent);
+    for (int x:{29,35,41}) for (int y:{cy,cy+6}) screen.fillRect(x,y,3,3,accent);
+    label(screen,"Scratchpad",86,cy-12,3,ink);
+    screen.fillTriangle(281,cy-4,297,cy-4,289,cy+4,dim);
+    int x=328;
+    const char* names[]={"Sym","Aa","Ctrl","Alt"};
+    for (int i=0;i<4;++i) if (dock.modifiers & (1u<<i)) {
+        label(screen,names[i],x,cy-8,2,accent);
+        x+=int(std::strlen(names[i]))*12+12;
+    }
+    label(screen,unit_name(unit),w-159,cy-12,3,ink);
+    screen.drawRoundRect(w-59,cy-12,34,24,3,ink);
+    screen.fillRect(w-24,cy-5,3,10,ink);
+    label(screen,"i",w-48,cy-8,2,accent);
+}
+void draw_panel(Session::Angle unit) {
+    for (int i=0;i<toolbar.count();++i) {
+        const auto box=toolbar.row_bounds(view(),i);
+        const auto entry=toolbar.item(i);
+        std::string_view action=entry.action;
+        bool disabled=(action=="Undo" && !editor.can_undo()) ||
+                      (action=="Redo" && !editor.can_redo());
+        screen.fillRect(box.x,box.y,box.w,box.h,i==toolbar.focus ? 0x325764u : 0x243b48u);
+        screen.drawFastHLine(box.x,box.y+box.h-1,box.w,0x466572u);
+        label(screen,entry.title,box.x+18,box.y+22,3,disabled ? dim : ink);
+        if (toolbar.panel==Toolbar::Panel::status && i<3) {
+            const char* detail=i==0 ? unit_name(unit) : i==1 ? (dock.attached ? "A164" : "Touch") : voltage;
+            label(screen,detail,box.x+box.w-int(std::strlen(detail))*18-18,box.y+22,3,accent);
+        }
+    }
 }
 bool present() {
     const int64_t start=esp_timer_get_time();
-    const bool show_caret=blink.visible(start);
+    const bool show_caret=!toolbar.open() && blink.visible(start);
     if (!dirty && (!caret_in_view || submitted_caret_on==show_caret)) return false;
     int preferred=-1;
     if (!dirty) {
@@ -272,9 +352,27 @@ bool present() {
         page.ink_bounds.reserve(sheet.lines.size()*2);
         dpi->setDrawBuffer(buffers[index]);
         in_view=paint_worksheet(page,show_caret);
-        if (!page.initialized || page.keys!=keys.page()) keyboard();
-        else if (keys.page()==Keyboard::Page::numbers && page.undo_available!=editor.can_undo())
-            draw_key(3,6); // Undo, between Del and Enter.
+        const auto unit=Session::current().angle();
+        if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit)
+            draw_bar(unit);
+        page.angle=unit;
+        page.modifiers=dock.modifiers;
+        if (!dock.attached) {
+            bool refresh=!page.initialized || page.keys!=keys.page();
+            if (refresh || page.undo_available!=editor.can_undo() || page.redo_available!=editor.can_redo())
+                draw_tabs();
+            if (refresh) {
+                screen.fillRect(0,view().keys_top(),screen.width(),screen.height()-view().keys_top(),bg);
+                for (int r=0;r<Keyboard::rows;++r)
+                    for (int c=0;c<keys.columns();++c) draw_key(r,c);
+            }
+        }
+        if (toolbar.open()) {
+            draw_panel(unit);
+            in_view=false;
+            const auto b=toolbar.row_bounds(view(),0);
+            page.ink_bounds.push_back({b.x,b.y,b.w,b.h*toolbar.count()});
+        }
         ++paints;
     }
     // draw_bitmap on an IDF-owned page writes back its cache and selects it
@@ -297,6 +395,7 @@ bool present() {
     page.initialized=true;
     page.keys=keys.page();
     page.undo_available=editor.can_undo();
+    page.redo_available=editor.can_redo();
     last_render_us=esp_timer_get_time()-start;
     ++frames;
     dirty=false;
@@ -308,7 +407,10 @@ bool touch_begin() {
     cfg.fixed_board=lgfx::board_M5Tab5;
     screen.setDetectConfig(cfg);
     if (!screen.init()) return false;
-    if (screen.width()<screen.height()) screen.setRotation((screen.getRotation()+1)%4);
+    screen.setRotation(0);
+    // A164 uses the external bus. Touch and power keep their internal I2C port.
+    keyboard_bus.ready=lgfx::i2c::init(0,0,1).has_value();
+    if (!keyboard_bus.ready) puts("A164 bus unavailable, continuing in touch mode");
     screen.setBrightness(160);
     screen.setFont(&lgfx::fonts::Font0);
     screen.setTextDatum(lgfx::textdatum_t::top_left);
@@ -329,16 +431,68 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
            editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,
-           static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints);
+           static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
+           dock.attached ? "A164" : "touch",unit_name(Session::current().angle()));
+}
+static void dispatch(std::string_view action) {
+    const auto previous_panel=toolbar.panel;
+    action=toolbar.route(action);
+    dirty|=previous_panel!=Toolbar::Panel::closed || toolbar.open();
+    if (toolbar.panel==Toolbar::Panel::status && previous_panel!=toolbar.panel) read_voltage();
+    if (action.empty()) return;
+    if (action=="Angle") {
+        auto& session=Session::current();
+        session.set_angle(session.angle()==Session::Angle::radians
+                          ? Session::Angle::degrees : Session::Angle::radians);
+        dirty=true;
+    } else if (dock.attached) {
+        editor.press(std::string(action));
+        worksheet();
+    } else {
+        auto previous=keys.page();
+        if (keys.apply(action,editor)) worksheet();
+        dirty|=keys.page()!=previous;
+    }
+}
+static void poll_keyboard() {
+    if (!keyboard_bus.ready) return;
+    const auto now=esp_timer_get_time();
+    const bool attached=dock.attached;
+    const uint8_t mods=dock.modifiers;
+    dock.poll(now,keyboard_bus,[&](const std::string& key) {
+        if (held) wait_release=true;
+        dispatch(key);
+        blink.restart(esp_timer_get_time());
+    });
+    dirty|=mods!=dock.modifiers;
+    if (attached==dock.attached) return;
+
+    // Keep the DMA retirement schedule. Only invalidate the contents of each page.
+    screen.setRotation(dock.attached ? 3 : 0);
+    screen.clearClipRect();
+    for (auto& page:pages) page=PageState{};
+    toolbar={};
+    dirty=true;
+    wait_release=true;
+    held=false;
+    drag=Drag::none;
+    worksheet();
+    blink.restart(now);
+    printf("INPUT keyboard=%s screen=%dx%d\n",dock.attached ? "A164" : "touch",
+           int(screen.width()),int(screen.height()));
 }
 static void poll_input() {
     int x=0,y=0;
     bool down=screen.getTouch(&x,&y)>0;
+    if (wait_release) {
+        if (!down) { wait_release=false; held=false; }
+        return;
+    }
     bool pressed=down && !held, released=!down && held;
     held=down;
     if (pressed) {
@@ -346,14 +500,19 @@ static void poll_input() {
         previous_x=press_x=x;
         previous_y=press_y=y;
         drag=Drag::none;
+        if (toolbar.open() || y<view().bar()) {
+            wait_release=true;
+            dispatch(toolbar.hit(view(),x,y));
+            return;
+        }
     }
-    if (press_y<tabs_top()) {
+    if (view().paper().contains(press_x,press_y)) {
         if (down && !pressed) {
             int dx=x-press_x, dy=y-press_y;
             if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8) {
                 drag=Drag::vertical;
                 if (std::abs(dx)>std::abs(dy)) {
-                    auto origin=sheet.row_at(press_x,press_y-(retained ? scroll : 0));
+                    auto origin=sheet.row_at(press_x,press_y-view().bar()-(retained ? scroll : 0));
                     drag=origin && origin->selected(editor) ? Drag::selection : Drag::ignored;
                 }
                 if (drag!=Drag::selection && editor.selection) {
@@ -363,35 +522,25 @@ static void poll_input() {
             }
             if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
                 if (drag==Drag::selection) {
-                    const int shift=retained ? scroll : 0;
+                    const int shift=view().bar()+(retained ? scroll : 0);
                     if (auto origin=sheet.row_at(press_x,press_y-shift))
                         dirty |= origin->select_range(editor,press_x,press_y-shift,x,y-shift);
                 } else if (drag==Drag::vertical) slide(y-previous_y);
                 previous_x=x;
                 previous_y=y;
             }
-        } else if (released && drag==Drag::none && sheet.tap(editor,press_x,press_y-(retained?scroll:0))) {
+        } else if (released && drag==Drag::none && sheet.tap(editor,press_x,press_y-view().bar()-(retained?scroll:0))) {
             // Focus changes must not move a scrolled row away from the next tap.
             if (editor.selection) dirty=true;
             else worksheet();
         }
         return;
     }
-    if (!pressed) return;
-    if (y>=tabs_top() && y<keyboard_top()) {
-        keys.tap_tab(x,screen.width());
-        dirty=true;
-    } else if (y>=keyboard_top() && y<screen.height() && x>=0 && x<screen.width()) {
-        int row=(y-keyboard_top())*rows/(screen.height()-keyboard_top());
-        auto previous=keys.page();
-        if (keys.activate(row,x*cols/screen.width(),editor)) {
-            worksheet();
-        }
-        if (previous!=keys.page()) dirty=true;
-    }
+    if (pressed) dispatch(keys.hit(view(),x,y));
 }
 void touch_poll() {
     try {
+        poll_keyboard();
         bool was_held=held;
         poll_input();
         if (held || was_held) blink.restart(esp_timer_get_time());
@@ -414,7 +563,7 @@ void touch_scroll_test(bool ready) {
             fixture.history.push_back({"1/3+1/6","1/2"});
         }
         const auto start=esp_timer_get_time();
-        trial=vertical_sheet(fixture,screen.width(),tabs_top());
+        trial=vertical_sheet(fixture,screen.width(),view().paper_height());
         layout_us=esp_timer_get_time()-start;
     } catch (const std::bad_alloc&) { puts("ERROR benchmark allocation"); return; }
     std::swap(editor,fixture);
@@ -512,7 +661,7 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("POLYNOMIAL PASS");
-        if (auto issue=openpicalc::diagnostics::check_expand_recall(screen.width(),tabs_top())) {
+        if (auto issue=openpicalc::diagnostics::check_expand_recall(screen.width(),view().paper_height())) {
             printf("ERROR M2EDIT %s\n",issue);
             return;
         }
@@ -522,16 +671,21 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("M2EDIT fraction=4/115");
-        if (auto issue=openpicalc::diagnostics::check_long_draft(screen.width(),tabs_top())) {
+        if (auto issue=openpicalc::diagnostics::check_long_draft(screen.width(),view().paper_height())) {
             printf("ERROR M2EDIT %s\n",issue);
             return;
         }
         puts("DRAFTWRAP result=1");
-        if (auto issue=openpicalc::diagnostics::check_history_windows(screen.width(),tabs_top())) {
+        if (auto issue=openpicalc::diagnostics::check_history_windows(screen.width(),view().paper_height())) {
             printf("ERROR M2EDIT history %s\n",issue);
             return;
         }
         puts("HISTORY 100/32 PASS");
+        if (auto issue=openpicalc::diagnostics::check_input_modes()) {
+            printf("ERROR M2EDIT modes %s\n",issue);
+            return;
+        }
+        puts("MODES SIM PASS");
         puts("M2EDIT PASS");
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());
@@ -540,7 +694,7 @@ void touch_editor_test(bool ready) {
 
 void touch_memory_test(bool ready) {
     if (!ready) { puts("ERROR M2 display unavailable"); return; }
-    if (held || !editor.history.empty() || !editor.input.empty() || editor.can_undo()) {
+    if (held || toolbar.open() || !editor.history.empty() || !editor.input.empty() || editor.can_undo() || editor.can_redo()) {
         puts("ERROR M2MEM requires empty worksheet, no pending undo and no active touch");
         return;
     }
