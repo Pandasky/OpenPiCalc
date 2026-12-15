@@ -1,0 +1,55 @@
+{
+  "units": "bytes",
+  "samples": [
+    {
+      "stage": "empty",
+      "history": 0,
+      "internal_free": 487059,
+      "internal_largest": 385024,
+      "internal_low": 487059,
+      "psram_free": 24749576,
+      "psram_largest": 24641536,
+      "psram_low": 24749576
+    },
+    {
+      "stage": "full",
+      "history": 100,
+      "internal_free": 476635,
+      "internal_largest": 385024,
+      "internal_low": 474123,
+      "psram_free": 24730796,
+      "psram_largest": 24641536,
+      "psram_low": 24712312
+    },
+    {
+      "stage": "scroll",
+      "history": 100,
+      "internal_free": 464411,
+      "internal_largest": 376832,
+      "internal_low": 463255,
+      "psram_free": 24571844,
+      "psram_largest": 24117248,
+      "psram_low": 24558688
+    },
+    {
+      "stage": "edited",
+      "history": 100,
+      "internal_free": 464447,
+      "internal_largest": 376832,
+      "internal_low": 461535,
+      "psram_free": 24733460,
+      "psram_largest": 24641536,
+      "psram_low": 24559964
+    },
+    {
+      "stage": "cleared",
+      "history": 0,
+      "internal_free": 464915,
+      "internal_largest": 376832,
+      "internal_low": 464871,
+      "psram_free": 24749444,
+      "psram_largest": 24641536,
+      "psram_low": 24739120
+    }
+  ]
+}
