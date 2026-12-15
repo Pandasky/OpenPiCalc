@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <new>
 #include <stdexcept>
 
@@ -355,6 +356,24 @@ void draw_bar(Session::Angle unit,bool approx_available) {
 void draw_panel(Session::Angle unit) {
     for (int i=0;i<toolbar.count();++i) {
         const auto box=toolbar.row_bounds(view(),i);
+        if (toolbar.panel==Toolbar::Panel::catalog && (i==0 || i==toolbar.count()-1)) {
+            const auto* cells=i==0 ? Toolbar::groups : Toolbar::footer;
+            const int count=i==0 ? std::size(Toolbar::groups) : std::size(Toolbar::footer);
+            for (int col=0;col<count;++col) {
+                const auto cell=toolbar.cell(view(),i,col);
+                const bool current=i==0 && col==int(toolbar.group);
+                const char* caption=cells[col].title;
+                char number[32];
+                if (!*caption) {
+                    std::snprintf(number,sizeof(number),"%d / %d",toolbar.page+1,toolbar.pages());
+                    caption=number;
+                }
+                screen.fillRect(cell.x,cell.y,cell.w,cell.h,current ? accent : 0x172f3bu);
+                label(screen,caption,cell.x+(cell.w-int(std::strlen(caption))*18)/2,
+                      cell.y+23,3,current ? bg : ink);
+            }
+            continue;
+        }
         const auto entry=toolbar.item(i);
         std::string_view action=entry.action;
         bool disabled=(action=="Undo" && !editor.can_undo()) ||
@@ -747,6 +766,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("APPROX PASS");
+        if (auto issue=openpicalc::diagnostics::check_catalog()) {
+            printf("ERROR M2EDIT catalog %s\n",issue);
+            return;
+        }
+        puts("CATALOG PASS");
         puts("M2EDIT PASS");
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());

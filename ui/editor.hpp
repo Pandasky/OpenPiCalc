@@ -18,6 +18,7 @@ inline bool uses_math_characters(std::string_view text) {
 struct FractionSpan { int begin,bar,end; };
 std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector<int>& bars);
 std::string_view function_before(std::string_view text,int open);
+int log_separator(std::string_view text,int open,int close);
 
 struct Layout;
 struct Calculation {

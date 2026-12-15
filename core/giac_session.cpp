@@ -14,10 +14,78 @@ extern "C" const char* caseval(const char*);
 #include "gen.h"
 #include "usual.h"
 #include "prog.h"
+#include "ti89.h"
+#include "unary.h"
+#include "input_lexer.h"
+#include "static_extern.h"
+#include <cctype>
 extern "C" int openpicalc_take_bf_failure(void);
 
 namespace {
 using giac::caseval;
+
+// Giac evaluates each argument once, including nested calls and assignments.
+// Native log is ln, and the three-argument form of logb is a discrete logarithm.
+giac::gen calculator_log(const giac::gen& arg,const giac::context* ctx) {
+    using namespace giac;
+    const bool pair=arg.type==_VECT && arg.subtype==_SEQ__VECT;
+    if (pair && arg._VECTptr->size()!=2)
+        return gensizeerr("log expects a value and optional base");
+    const auto& value=pair ? arg._VECTptr->front() : arg;
+    const gen base=pair ? arg._VECTptr->back() : gen(10);
+    // Check real scalar domains without treating a small positive decimal as zero.
+    if (is_exactly_zero(base) || is_one(base) || is_strictly_positive(-base,ctx))
+        return gensizeerr("log base must be positive and not 1");
+    if (is_exactly_zero(value) || is_strictly_positive(-value,ctx))
+        return gensizeerr("log value must be positive");
+    gen answer=pair ? _logb(arg,ctx) : giac::log10(value,ctx);
+    // Only ask Giac to reduce ratios of logs for small exact inputs. Keep the
+    // shorter original form if simplification cannot prove a rational answer.
+    auto small=[](const gen& x) {
+        return x.type==_INT_ || (x.type==_FRAC && x._FRACptr->num.type==_INT_ &&
+                                 x._FRACptr->den.type==_INT_);
+    };
+    if (answer.type==_SYMB && small(value) && small(base)) {
+        const auto reduced=(*at_simplify)(answer,ctx);
+        if (small(reduced)) return reduced;
+    }
+    return answer;
+}
+
+// Only rewrite a complete call name, never a substring of an identifier or string.
+// Keep the original spelling in the editable worksheet and all cursor offsets.
+std::string calculator_calls(const std::string& input) {
+    std::string out;
+    auto name_char=[](unsigned char c){ return std::isalnum(c) || c=='_' || c>=128; };
+    size_t copied=0;
+    for (size_t i=0;i<input.size();) {
+        if (input[i]=='"' || input[i]=='`') {
+            char quote=input[i++];
+            while (i<input.size()) {
+                char c=input[i++];
+                if (c==quote) break;
+                if (c=='\\' && i<input.size()) ++i;
+            }
+        } else if (name_char(input[i])) {
+            size_t start=i++;
+            while (i<input.size() && name_char(input[i])) ++i;
+            if (i-start!=3 || input.compare(start,3,"log")!=0) continue;
+            size_t open=input.find_first_not_of(" \t\r\n",i);
+            if (open==input.npos || input[open]!='(') continue;
+            // Token 1 registers an ordinary unary operator in this pinned Giac.
+            // Use a separate lexer name so quest() prints log and native log still means ln.
+            static const giac::unary_function_eval op(0,calculator_log,"log");
+            static const giac::unary_function_ptr fn(&op);
+            static const bool registered=giac::lexer_functions_register(fn,"opclog",1);
+            if (!registered) throw std::runtime_error("log registration failed");
+            out.append(input,copied,start-copied);
+            out+="opclog";
+            copied=i;
+        } else ++i;
+    }
+    if (copied) out.append(input,copied,input.npos);
+    return out;
+}
 
 // This limits Giac objects, independent of the number of visible worksheet rows.
 // Discard after caseval so e.g. ans(-32) can still read the previous 32nd result.
@@ -76,9 +144,9 @@ void Session::set_angle(Angle unit) {
 }
 #endif
 
-Result Session::evaluate(const std::string& expression,Evaluation mode) {
+Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax syntax) {
 #ifdef OPENPICALC_RAW_GIAC
-    if (mode!=Evaluation::standard) return {false,"raw reference only"};
+    if (mode!=Evaluation::standard || syntax!=Syntax::giac) return {false,"raw reference only"};
 #else
     const giac::context* ctx=nullptr;
     std::size_t input_count=0, output_count=0;
@@ -103,14 +171,19 @@ Result Session::evaluate(const std::string& expression,Evaluation mode) {
         ctx=reinterpret_cast<const giac::context*>(caseval("caseval contextptr"));
         input_count=giac::history_in(ctx).size();
         output_count=giac::history_out(ctx).size();
-#endif
-        const char* raw = caseval(expression.c_str());
-#ifndef OPENPICALC_RAW_GIAC
+        std::string translated;
+        if (syntax==Syntax::calculator && expression.find("log")!=std::string::npos) {
+            try { translated=calculator_calls(expression); }
+            catch (const std::runtime_error& e) { return {false,e.what()}; }
+        }
+        const char* raw=caseval(translated.empty() ? expression.c_str() : translated.c_str());
         // Snapshot the change before eviction. At steady state both sizes stay at 32.
         auto& inputs=giac::history_in(ctx);
         auto& outputs=giac::history_out(ctx);
         if (openpicalc_take_bf_failure()) throw std::bad_alloc();
         const bool appended=outputs.size()==output_count+1 && inputs.size()==outputs.size();
+#else
+        const char* raw=caseval(expression.c_str());
 #endif
         std::string text(raw ? raw : "no result");
 #ifndef OPENPICALC_RAW_GIAC

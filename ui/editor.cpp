@@ -1,4 +1,5 @@
 #include "editor.hpp"
+#include "catalog.hpp"
 #include "../core/session.hpp"
 #include <algorithm>
 #include <cctype>
@@ -6,8 +7,9 @@
 
 namespace openpicalc::ui {
 namespace {
-bool unary_template(std::string_view name) {
-    return name=="sqrt" || name=="factor" || name=="sin" || name=="cos" || name=="expand";
+bool binary_template(std::string_view name) {
+    auto fn=function_named(name);
+    return fn && fn->binary;
 }
 
 std::string operand(std::string_view value) {
@@ -27,10 +29,13 @@ int matching_paren(std::string_view text,int pos) {
     return -1;
 }
 
-// Return the opening parenthesis only for the first comma of diff(expr,var).
-int derivative_separator(const std::string& text,int comma) {
+// Find the call owning this separator, skipping commas inside nested expressions.
+int argument_separator(const std::string& text,int comma) {
     for (int i=comma-1;i>=0;--i) {
-        if (text[i]=='(') return function_before(text,i)=="diff" ? i : -1;
+        if (text[i]=='(') {
+            auto name=function_before(text,i);
+            return (binary_template(name) || name=="log") ? i : -1;
+        }
         if (text[i]==',') return -1;
         if (text[i]==')') {
             i=matching_paren(text,i);
@@ -44,7 +49,7 @@ bool empty_function_argument(const std::string& text,int cursor) {
     if (cursor<=0 || cursor>=int(text.size())) return false;
     if (text[cursor]!=')' && text[cursor]!=',') return false;
     if (text[cursor-1]=='(') return !function_before(text,cursor-1).empty();
-    return text[cursor-1]==',' && derivative_separator(text,cursor-1)>=0;
+    return text[cursor-1]==',' && argument_separator(text,cursor-1)>=0;
 }
 
 bool single_math_argument(const std::string& text) {
@@ -62,8 +67,13 @@ bool single_math_argument(const std::string& text) {
 bool backspace_template(std::string& text,int& cursor,const std::vector<int>& bars) {
     int edge=cursor-1;
     if (text[edge]==',') {
-        int open=derivative_separator(text,edge);
+        int open=argument_separator(text,edge);
         if (open<0) return false;
+        if (function_before(text,open)=="log") {
+            if (edge>open+1 && text[cursor]==')')
+                return false; // Empty base only: remove the comma, returning to log(value).
+            if (text[cursor]!=')') { cursor=open; return true; }
+        }
         if (text.compare(open,3,"(,)")!=0) { cursor=edge; return true; }
         edge=open;
     }
@@ -89,7 +99,15 @@ bool backspace_template(std::string& text,int& cursor,const std::vector<int>& ba
             empty=close==open+1;
         } else if (auto name=function_before(text,open); !name.empty()) {
             start=previous=open-int(name.size());
-            empty=close==open+1 || (name=="diff" && text.compare(open,3,"(,)")==0);
+            empty=close==open+1 || ((binary_template(name) || name=="log") && text.compare(open,3,"(,)")==0);
+            if (name=="log" && !empty) {
+                const int comma=log_separator(text,open,close);
+                if (comma>=0) {
+                    // The base appears to the left of the value, opposite to source order.
+                    cursor=edge==close ? comma : close;
+                    return true;
+                }
+            }
         } else if (close==open+1) {
             empty=true;
         } else return false;
@@ -108,8 +126,22 @@ std::string_view function_before(std::string_view text,int open) {
     // A numeric coefficient can precede a template before Enter expands it.
     while (i<open && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
     auto name=text.substr(i,open-i);
-    if (name=="diff" || unary_template(name)) return name;
-    return {};
+    return function_named(name) ? name : std::string_view{};
+}
+
+int log_separator(std::string_view text,int open,int close) {
+    if (function_before(text,open)!="log") return -1;
+    int comma=-1;
+    for (int i=open+1;i<close;++i) {
+        if (text[i]=='(') {
+            i=matching_paren(text,i);
+            if (i<0 || i>=close) return -1;
+        } else if (text[i]==',') {
+            if (comma>=0) return -1;
+            comma=i;
+        }
+    }
+    return comma;
 }
 
 std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector<int>& bars) {
@@ -369,7 +401,8 @@ void Editor::press(const std::string& key) {
             }
             item.approximate=approximate;
             auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars),
-                approximate ? Session::Evaluation::approximate : Session::Evaluation::standard);
+                approximate ? Session::Evaluation::approximate : Session::Evaluation::standard,
+                Session::Syntax::calculator);
             if (value.ok) {
                 item.answer=value.text;
                 history.push_back(std::move(item));
@@ -388,6 +421,16 @@ void Editor::press(const std::string& key) {
         return;
     }
     if (key == "Left" || key == "Right" || key == "Next") {
+        // Skipping the empty subscript makes the default visible and undoable.
+        if (key!="Left" && cursor>0 && input[cursor-1]==',' && input[cursor]==')') {
+            const int open=argument_separator(input,cursor-1);
+            if (open>=0 && function_before(input,open)=="log") {
+                const auto size=input.size();
+                insert_text("10",0,{});
+                if (input.size()!=size) cursor=open+1;
+                return;
+            }
+        }
         cursor = draft_layout().move(cursor,key);
         return;
     }
@@ -416,21 +459,27 @@ void Editor::press(const std::string& key) {
             for (int& bar:fraction_bars) if (bar>=next_cursor) bar-=removed;
         }
         cursor=next_cursor;
-    } else if (cursor<int(input.size()) &&
-               ((key==")" && input[cursor]==')') ||
-                (key=="," && input[cursor]==',' && derivative_separator(input,cursor)>=0))) {
-        ++cursor;
-        return;
     } else {
+        if (key==")" && input[cursor]==')') { ++cursor; return; }
+        if ((key==")" || key==",") && input[cursor]==',') {
+            int open=argument_separator(input,cursor);
+            if (open>=0 && key==",") { ++cursor; return; }
+            // The visible closing parenthesis follows the value, before the source comma.
+            if (open>=0 && function_before(input,open)=="log") {
+                int close=matching_paren(input,open);
+                if (close>=0) { cursor=close+1; return; }
+            }
+        }
         std::string insert = key;
         int back = 0;
-        if (key=="diff" || (key=="(" && function_before(input,cursor)=="diff")) {
-            insert=key=="diff" ? "diff(,)" : "(,)"; back=2;
+        if (key=="logBase") { insert="log(,)"; back=1; }
+        else if (binary_template(key) || (key=="(" && binary_template(function_before(input,cursor)))) {
+            insert=key=="(" ? "(,)" : key+"(,)"; back=2;
         }
         else if (key == "(") { insert = "()"; back = 1; }
         else if (key == "Frac") { insert = "()/()"; back = 4; }
         else if (key == "Power") { insert = "^()"; back = 1; }
-        else if (unary_template(key)) {
+        else if (function_named(key)) {
             insert += "()";
             back = 1;
         }

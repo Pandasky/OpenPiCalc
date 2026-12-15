@@ -1,5 +1,6 @@
 #pragma once
 #include "editor.hpp"
+#include "catalog.hpp"
 
 namespace openpicalc::ui {
 // Layout and hit-testing use the same half-open pixel bounds.
@@ -24,9 +25,18 @@ struct Workspace {
 // Touch and physical arrows share the same menu and focus.
 struct Toolbar {
     struct Item { const char* title; const char* action; };
-    enum class Panel { closed, scratch, edit, status, math, algebra, calculus };
+    enum class Panel { closed, scratch, edit, status, math, algebra, calculus, catalog };
     Panel panel=Panel::closed;
     int focus=0;
+    static constexpr int page_size=6;
+    static constexpr Item groups[]={{"A-Z","All"},{"Algebra","Alg"},{"Number","Num"},
+                                    {"Trig","Trig"},{"Powers","Powers"}};
+    static constexpr Item footer[]={{"< Prev","Prev"},{"","Info"},{"Next >","More"},{"Close","Escape"}};
+    Group group=Group::all;
+    int page=0;
+    int entries() const;
+    int pages() const { return (entries()+page_size-1)/page_size; }
+    Bounds cell(const Workspace& view,int row,int column) const;
     bool open() const { return panel!=Panel::closed; }
     int count() const;
     Item item(int row) const;

@@ -132,6 +132,8 @@ with device:
             "DRAFTWRAP result=1",
             "HISTORY 100/32 PASS",
             "MODES SIM PASS",
+            "APPROX PASS",
+            "CATALOG PASS",
             "M2EDIT PASS",
         )
         deadline = time.monotonic() + 15
@@ -143,7 +145,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "OOM", "task_wdt", "OpenPiCalc ready", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "M2EDIT")):
+                if line.startswith(("ERROR", "OOM", "task_wdt", "OpenPiCalc ready", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "APPROX", "CATALOG", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")

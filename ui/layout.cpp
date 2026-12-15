@@ -6,7 +6,7 @@
 
 namespace openpicalc::ui {
 namespace {
-enum Kind { glyphs, sequence, fraction, power, radical, group, call };
+enum Kind { glyphs, sequence, fraction, power, radical, group, call, logarithm };
 int advance(int height) { return (6*height+4)/8; }
 struct Box {
     Kind kind;
@@ -65,6 +65,15 @@ struct Typesetter {
                     left.up+left.down+5,right.up+right.down+5,{l,r}});
     }
     int make_call(int open,int end,int z) {
+        int comma=log_separator(s,open,end);
+        if (comma>=0) {
+            int base=parse(comma+1,end,std::max(20,z-8));
+            int value=parse(open+1,comma,z);
+            const auto& sub=boxes[base];
+            const auto& arg=boxes[value];
+            return add({logarithm,open,end+1,z,sub.w+2*advance(z)+arg.w,
+                        std::max(z/2,arg.up),std::max(arg.down,sub.up+sub.down),{base,value}});
+        }
         std::vector<int> parts{literal(open,open+1,z)};
         int start=open+1;
         for (int i=start; i<=end; ++i) {
@@ -240,6 +249,21 @@ struct Typesetter {
             stop(v.b,x,y,v.scale);
         } else if (v.kind==sequence) {
             for (int child : v.children) { place(child,x,y); x+=boxes[child].w; }
+        } else if (v.kind==logarithm) {
+            const auto& base=boxes[v.children[0]];
+            const auto& value=boxes[v.children[1]];
+            const int w=advance(v.scale);
+            stop(v.a,x,y,v.scale);
+            field(base,v.a,value.a,value.a,x,y+base.up,"Fill the base or press Next");
+            place(v.children[0],x,y+base.up);
+            x+=base.w;
+            view.marks.push_back({Mark::letter,x,y-v.scale/2,w,v.scale,v.scale,'(',v.a});
+            x+=w;
+            field(value,base.b,v.b,v.b,x,y,"Fill the value");
+            place(v.children[1],x,y);
+            x+=value.w;
+            view.marks.push_back({Mark::letter,x,y-v.scale/2,w,v.scale,v.scale,')',v.b-1});
+            stop(v.b,x+w,y,v.scale);
         } else if (v.kind==call) {
             const bool diff=function_before(s,v.a)=="diff";
             for (size_t i=0;i<v.children.size();++i) {

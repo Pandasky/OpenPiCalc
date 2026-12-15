@@ -35,9 +35,13 @@ inline const char* check_input_modes() {
         bool normal() { return true; }
     } bus;
     tab5::A164 device;
+    Toolbar menu;
     auto tick=[&](int64_t time,uint8_t raw=0xff) {
         bus.raw=raw;
-        device.poll(time,bus,[&](const std::string& key){ ed.press(key); });
+        device.poll(time,bus,[&](const std::string& key){
+            auto action=menu.route(key);
+            if (!action.empty()) ed.press(std::string(action));
+        });
     };
     tick(0);
     bus.wired=true;
@@ -83,6 +87,13 @@ inline const char* check_input_modes() {
     tick(890000,0xbd);
     if (ed.history.size()!=3 || ed.result!="1/2" || ed.history.back().approximate)
         return "Enter after Ctrl release";
+    tick(900000,0xc0); tick(910000,0xb9); tick(920000,0x40); // Ctrl+K
+    if (menu.panel!=Toolbar::Panel::catalog) return "Ctrl+K";
+    tick(930000,0xba); tick(940000,0xcb); tick(950000,0xcb); // L, down twice
+    tick(960000,0xbd);
+    if (menu.open() || ed.input!="log()" || ed.cursor!=4) return "catalog jump";
+    tick(970000,0x81); tick(980000,0x8a); tick(990000,0x8a); tick(1000000,0xbd);
+    if (ed.error || ed.result!="2") return "A164 log";
     return nullptr;
 }
 
@@ -117,6 +128,51 @@ inline const char* check_approximation() {
         if (draft.history.size()!=2 || draft.history.back().approximate || draft.result!="1/2")
             return "exact recall after approx";
     }
+    return nullptr;
+}
+
+inline const char* check_catalog() {
+    using namespace ui;
+    const Workspace portrait{720,1280,false};
+    Editor ed;
+    Toolbar menu;
+    Keyboard keys;
+    auto tap=[&](Bounds b) {
+        auto key=menu.hit(portrait,b.x+b.w/2,b.y+b.h/2);
+        keys.apply(menu.route(key),ed);
+    };
+    keys.select("Functions");
+    const auto b=portrait.key(4,4,keys.columns());
+    keys.apply(menu.route(keys.hit(portrait,b.x+b.w/2,b.y+b.h/2)),ed);
+    if (menu.panel!=Toolbar::Panel::catalog) return "open catalog";
+    tap(menu.cell(portrait,0,int(Group::powers)));
+    tap(menu.row_bounds(portrait,4));
+    if (ed.input!="log(,)" || ed.cursor!=5 || keys.page()!=Keyboard::Page::numbers ||
+        !ed.history.empty() || menu.open()) return "base slot";
+    ed.press("2"); ed.press("Next");
+    if (ed.cursor!=4) return "value slot";
+    ed.press("8");
+    if (ed.input!="log(8,2)" || ed.cursor!=5) return "template order";
+    auto formula=ed.draft_layout();
+    const auto sub=formula.caret(7), value=formula.caret(5);
+    if (sub.x>=value.x || sub.y<=value.y || formula.hit(sub.x,sub.y)!=7 ||
+        formula.hit(value.x,value.y)!=5) return "log hit";
+    ed.press("Enter");
+    if (ed.error || ed.result!="3") return "log base 2";
+    ed.recall(0,false);
+    if (ed.input!="log(8,2)" || ed.draft_layout().fields.size()!=2) return "log recall";
+    ed.press("Clear");
+    for (auto k:{"l","o","g","(","1","0","0",")","Enter"}) ed.press(k);
+    if (ed.error || ed.result!="2") return "log base 10";
+    for (auto k:{"ln","1","Enter"}) ed.press(k);
+    if (ed.error || ed.result!="0") return "natural log";
+    for (auto k:{"log","8",",","1","Enter"}) ed.press(k);
+    if (!ed.error || ed.input!="log(8,1)") return "invalid log base";
+    ed.press("Clear");
+    for (auto k:{"log","2",",","8","Enter"}) ed.press(k);
+    if (ed.error || ed.result!="1/3") return "log rational result";
+    for (auto k:{"gcd","84","Next","30","Enter"}) ed.press(k);
+    if (ed.error || ed.result!="6") return "gcd";
     return nullptr;
 }
 

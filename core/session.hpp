@@ -16,7 +16,10 @@ public:
     static Session& current();
     // A request for only this submission. Standard preserves Giac's native behaviour.
     enum class Evaluation { standard, approximate };
-    Result evaluate(const std::string& expression,Evaluation mode=Evaluation::standard);
+    // The worksheet uses log(value[,base]). Diagnostic clients use raw Giac names.
+    enum class Syntax { giac, calculator };
+    Result evaluate(const std::string& expression,Evaluation mode=Evaluation::standard,
+                    Syntax syntax=Syntax::giac);
 #ifndef OPENPICALC_RAW_GIAC
     enum class Angle { radians, degrees, gradians };
     Angle angle() const;

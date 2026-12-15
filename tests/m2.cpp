@@ -1058,7 +1058,122 @@ void approximation_checks() {
     cas.set_angle(Session::Angle::radians);
 }
 
+void catalog_checks() {
+    const auto shared=openpicalc::diagnostics::check_catalog();
+    check(!shared,shared ? shared : "shared catalog hit, log base and value, recall, ln and gcd");
+    const Workspace touch{720,1280,false}, wide{1280,720,true};
+    for (const auto display:{touch,wide}) {
+        Toolbar menu;
+        menu.route("Menu"); menu.route("Down"); menu.route("Down"); menu.route("Enter");
+        check(menu.panel==Toolbar::Panel::catalog && menu.pages()==4 &&
+              menu.row_bounds(display,menu.count()-1).y+70<=display.tabs_top(),
+              "catalog fits between toolbar and keyboard in both orientations");
+        auto tap=[&](Bounds b){return menu.route(menu.hit(display,b.x+b.w/2,b.y+b.h/2));};
+        for (const auto& fn:functions) {
+            auto entry=menu.item(menu.focus);
+            check(std::string_view(entry.action)==fn.action && std::string_view(entry.title)==fn.signature,
+                  "A-Z catalog visits each signature in order across page breaks");
+            menu.route("Down");
+        }
+        check(menu.page==0 && menu.focus==1,"catalog wraps after last function");
+        tap(menu.cell(display,7,0));
+        check(menu.page==3,"previous wraps to last page");
+        tap(menu.cell(display,7,2));
+        check(menu.page==0,"next wraps to first page");
+        tap(menu.cell(display,0,int(Group::numbers)));
+        menu.route("Right"); menu.route("Down"); menu.route("Down");
+        check(menu.group==Group::numbers && menu.page==1 && menu.focus==3 &&
+              tap(menu.row_bounds(display,6)).empty() && menu.open(),"blank rows never insert");
+        menu.route("Next");
+        check(menu.group==Group::trig && menu.page==0 && menu.focus==1,"Tab changes category");
+        menu.route("F");
+        check(menu.route("Enter")=="factor" && !menu.open(),"jump to F, Enter inserts factor");
+        Editor draft;
+        draft.press("7");
+        menu.route("Catalog");
+        for (auto k:{"5","Undo","Del","Clear","Approx","Escape"})
+            if (auto action=menu.route(k); !action.empty()) draft.press(std::string(action));
+        check(!menu.open() && draft.input=="7" && draft.can_undo() && draft.history.empty(),
+              "cancel catalog preserves cursor, undo and draft");
+    }
+    Keyboard keys;
+    for (const auto& fn:functions) {
+        Editor ed;
+        keys.select("Functions");
+        bool inserted=false;
+        for (int r=0;r<keys.rows && !inserted;++r) for (int c=0;c<keys.columns();++c)
+            if (std::string_view(keys.label(r,c))==fn.action) {
+                inserted=keys.activate(r,c,ed);
+                break;
+            }
+        check(inserted && keys.page()==Keyboard::Page::numbers && ed.history.empty() &&
+              ed.draft_layout().fields.size()==(fn.binary || std::string_view(fn.action)=="logBase" ? 2u : 1u),
+              "quick key inserts editable fields and returns to numbers");
+        ed.press("Del");
+        check(ed.input.empty() && ed.cursor==0,"empty function deletion");
+    }
+    for (const auto& example: {std::pair{"log(100)","2"},{"ln(1)","0"},{"log(8,2)","3"},
+         {"log(2,8)","1/3"},{"log(1/100)","-2"},{"log(8,1/2)","-3"},{"log(8,4)","3/2"},
+         {"log(0.00000000000001)","-14.0"},{"log(100,10)","2"},{"log(8,1+1)","3"},
+         {"log(log(10000),2)","2"},{"log(gcd(8,4),2)","2"},{"log(8,log(100))","3"},
+         {"2log(100)","4"},{"diff(log(x),x)","1/x/ln(10)"},{"log10(100)","2"},
+         {"mylog(100)","mylog(100)"},{"lcm(12,18)","36"},{"gcd(84,30)","6"},
+         {"simplify((x^2-1)/(x-1))","x+1"},{"atan(1)","pi/4"},{"asin(0)","0"},
+         {"acos(1)","0"},{"tan(0)","0"},{"exp(0)","1"},{"floor(-3/2)","-2"},
+         {"ceil(-3/2)","-1"},{"abs(-8)","8"},{"round(2.3)","2"},{"exact(0.125)","1/8"},
+         {"numer(9/12)","3"},{"denom(9/12)","4"}}) {
+        Editor ed;
+        type(ed,example.first); ed.press("Enter");
+        check(!ed.error && ed.result==example.second && ed.history.size()==1,example.first);
+    }
+    using openpicalc::Session;
+    auto& cas=Session::current();
+    auto calc=[&](std::string s){return cas.evaluate(s,Session::Evaluation::standard,Session::Syntax::calculator);};
+    check(calc("log (100)").text=="2" && cas.evaluate("log(100)").text=="ln(100)" &&
+          calc("\"log(100)\"").text=="\"log(100)\"","calculator log preserves native Giac and strings");
+    check(calc("log(8,2)").text=="3" && cas.evaluate("quest()").text=="log(8,2)",
+          "Giac input history preserves calculator spelling");
+    check(calc("logcounter:=1").ok && calc("log(8,(logcounter:=logcounter+1))").text=="3" &&
+          calc("logcounter").text=="2" && calc("purge(logcounter)").ok,"log base assignment runs once");
+    Editor ed;
+    for (auto s:{"log(0)","log(-2)","log(8,0)","log(8,2-1)","log(8,-2)","log(8,2,3)"}) {
+        type(ed,s); ed.press("Enter");
+        check(ed.error && ed.history.empty() && ed.input==s,"invalid log base or arity preserves draft");
+        ed.press("Clear");
+    }
+    type(ed,"log(2)"); ed.press("Approx");
+    check(!ed.error && ed.result=="0.301029995664","log(2) approximation after errors");
+    ed.recall(0,false); ed.press("Enter");
+    check(ed.result=="ln(2)/ln(10)" && ed.history.back().input=="log(2)","exact recalled log(2)");
+    for (auto key:{"logBase","2","Next","8",")","+","1","Enter"}) ed.press(key);
+    check(ed.result=="4" && ed.history.back().input=="log(8,2)+1","close log template at value");
+    ed.press("logBase"); ed.press("Next");
+    check(ed.input=="log(,10)" && ed.cursor==4,"Next supplies the default base");
+    ed.press("Undo");
+    check(ed.input=="log(,)" && ed.cursor==5,"undo default base");
+    ed.press("2"); ed.press("Enter");
+    check(ed.error && ed.cursor==4,"missing log value focused");
+    ed.press("8"); ed.press("Next");
+    check(ed.input=="log(8,2)" && ed.cursor==8,"Next after value exits template");
+    ed.press("Left"); ed.press("Left"); ed.press("Left");
+    check(ed.cursor==7,"left from value reaches end of subscript");
+    ed.press("Del"); ed.press("Del");
+    check(ed.input=="log(8)" && ed.cursor==5,"delete empty base keeps the argument");
+    ed.press("Undo"); ed.press("Undo");
+    check(ed.input=="log(8,2)" && ed.cursor==7,"restore base and caret");
+    ed.press("Del"); ed.press("4"); ed.press("Next"); ed.press("Right"); ed.press("Del"); ed.press("16");
+    ed.press("Enter");
+    check(ed.result=="2" && ed.history.back().input=="log(16,4)","edit both log fields");
+    ed.press("logBase"); ed.press("2"); ed.press("Next"); ed.press("Frac"); ed.press("16");
+    ed.press("Next"); ed.press("4"); ed.press("Enter");
+    check(ed.result=="2" && ed.history.back().input=="log((16)/(4),2)","fraction inside log");
+    ed.recall(ed.history.size()-1,false);
+    check(ed.fraction_bars.size()==1 && ed.draft_layout().fields.size()==4,
+          "recall preserves fraction and log fields");
+}
+
 int main() {
+    catalog_checks();
     approximation_checks();
     keyboard_dock_checks();
     polynomial_checks();
