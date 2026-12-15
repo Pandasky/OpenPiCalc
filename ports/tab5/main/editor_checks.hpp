@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../core/session.hpp"
 #include "../../../ui/keyboard.hpp"
 #include "../../../ui/worksheet.hpp"
 #include <algorithm>
@@ -49,6 +50,45 @@ inline const char* check_product_recall() {
     if (editor.input!="6*x" || editor.cursor!=3 || answer.marks.size()!=3 ||
         answer.marks[1].kind!=ui::Mark::dot)
         return "recall grouped answer";
+    return nullptr;
+}
+
+// Check the actual session, then recall an editable row already evicted from Giac.
+inline const char* check_history_windows(int width,int height) {
+    ui::Editor editor;
+    for (auto key:{"Frac","3","Next","4","Enter"}) editor.press(key);
+    for (int i=2;i<=100;++i) {
+        editor.press(std::to_string(i));
+        editor.press("Enter");
+    }
+    if (editor.error || editor.history.size()!=100 || editor.history.front().answer!="3/4")
+        return "fill 100 rows";
+    auto& session=openpicalc::Session::current();
+    const auto first=session.evaluate("ans(-32)");
+    if (!first.ok || first.text!="69" || session.evaluate("ans(-33)").ok)
+        return "32 Giac pairs";
+    {
+        auto sheet=ui::vertical_sheet(editor,width,height);
+        const auto& oldest=sheet.lines.back();
+        if (oldest.index || oldest.kind!=ui::RowKind::expression || oldest.top+sheet.scroll_limit!=0)
+            return "scroll to first expression";
+        if (!sheet.tap(editor,oldest.x,oldest.axis) || !oldest.selected(editor)) return "select first";
+        editor.press("Enter");
+    }
+    if (editor.input!="(3)/(4)" || editor.fraction_bars!=std::vector<int>{3})
+        return "recall first fraction";
+    editor.cursor=6; // Right of 4 in the denominator.
+    for (auto key:{"Del","6","Enter"}) editor.press(key);
+    if (editor.error || editor.result!="1/2" || editor.history.size()!=100 ||
+        editor.history.front().input!="2" || editor.history.back().input!="(3)/(6)")
+        return "roll over to row 101";
+    editor.select_history(0,true);
+    editor.press("Del");
+    if (editor.history.size()!=99 || editor.history.front().input!="3") return "delete oldest";
+    editor.press("+");
+    editor.press("1");
+    editor.press("Enter");
+    if (editor.error || editor.result!="3/2") return "continue from latest";
     return nullptr;
 }
 
@@ -123,7 +163,7 @@ inline const char* check_long_draft(int width,int height) {
         if (!fresh.tap(editor,answer->x+tail.x+4,answer->axis+tail.top+8) ||
             !answer->selected(editor)) return "select continuation";
         editor.press("Enter");
-        if (editor.input!=editor.history.front().answer) return "recall continuation";
+        if (std::string_view(editor.input)!=editor.history.front().answer) return "recall continuation";
     }
     editor.press("+");
     editor.press("1");

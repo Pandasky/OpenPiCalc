@@ -9,13 +9,13 @@ bool unary_template(std::string_view name) {
     return name=="sqrt" || name=="factor" || name=="sin" || name=="cos" || name=="expand";
 }
 
-std::string operand(const std::string& value) {
+std::string operand(std::string_view value) {
     if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")==std::string::npos)
-        return value;
-    return "(" + value + ")";
+        return std::string(value);
+    return "(" + std::string(value) + ")";
 }
 
-int matching_paren(const std::string& text,int pos) {
+int matching_paren(std::string_view text,int pos) {
     const char first=text[pos];
     const int step=first=='(' ? 1 : -1;
     int depth=1;
@@ -101,17 +101,17 @@ bool backspace_template(std::string& text,int& cursor,const std::vector<int>& ba
     return true;
 }
 }
-std::string_view function_before(const std::string& text,int open) {
+std::string_view function_before(std::string_view text,int open) {
     int i=open;
     while (i>0 && (std::isalnum(static_cast<unsigned char>(text[i-1])) || text[i-1]=='_')) --i;
     // A numeric coefficient can precede a template before Enter expands it.
     while (i<open && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
-    auto name=std::string_view(text).substr(i,open-i);
+    auto name=text.substr(i,open-i);
     if (name=="diff" || unary_template(name)) return name;
     return {};
 }
 
-std::vector<FractionSpan> fraction_spans(const std::string& text,const std::vector<int>& bars) {
+std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector<int>& bars) {
     std::vector<FractionSpan> spans;
     for (int bar:bars) {
         if (bar<1 || bar+1>=int(text.size()) || text.compare(bar-1,3,")/(")!=0) continue;
@@ -158,8 +158,8 @@ static Calculation submitted_expression(const std::string& input,const std::vect
     return item;
 }
 
-static std::string evaluation_text(const std::string& input,const std::vector<int>& bars) {
-    if (bars.empty()) return input;
+static std::string evaluation_text(std::string_view input,const std::vector<int>& bars) {
+    if (bars.empty()) return std::string(input);
     std::vector<int> opens(input.size()+1), closes(input.size()+1);
     for (auto f:fraction_spans(input,bars)) { ++opens[f.begin]; ++closes[f.end]; }
     std::string text;
@@ -235,14 +235,16 @@ void Editor::recall(size_t index,bool answer) {
 
 void Editor::insert_selection(const HistorySelection& selected) {
     const auto& item=history[selected.index];
-    const auto& source=selected.answer ? item.answer : item.input;
+    std::string_view source=selected.answer ? item.answer : item.input;
     int begin=selected.begin(), end=selected.end();
     if ((begin!=0 || end!=int(source.size())) && source.size()<=limit &&
         source.find('(')!=std::string::npos) {
         const std::vector<int> no_bars;
         include_hidden_delimiters(source,selected.answer ? no_bars : item.fraction_bars,begin,end);
     }
-    std::string copy=source.substr(begin,end-begin);
+    // Reject a long selection before copying it out of worksheet storage.
+    if (end-begin>limit) { result="Input limit: 128 characters"; error=true; return; }
+    std::string copy(source.substr(begin,end-begin));
     if ((begin!=0 || end!=int(source.size())) && !single_math_argument(copy)) {
         result="Select a complete expression";
         error=true;
@@ -412,6 +414,9 @@ void Editor::press(const std::string& key) {
         size_t history_prefix=0;
         if (input.empty() && latest_large && !error && !result.empty() &&
             (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power")) {
+            if (history.back().answer.size()>=limit) {
+                result="Input limit: 128 characters"; error=true; return;
+            }
             const auto prefix=operand(history.back().answer);
             history_prefix=prefix.size();
             insert=prefix+insert;

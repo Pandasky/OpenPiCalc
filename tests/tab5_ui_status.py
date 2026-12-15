@@ -19,7 +19,7 @@ mode.add_argument("--editor-test", action="store_true",
 mode.add_argument("--scroll-test", action="store_true",
                   help="Benchmark 48 page submissions on the device with temporary example rows")
 mode.add_argument("--memory-report", type=Path, metavar="FILE",
-                  help="Run the on-device 32-calculation worksheet test and save byte counts as JSON")
+                  help="Run the on-device 100-calculation worksheet test and save byte counts as JSON")
 args = parser.parse_args()
 if args.watch < 0:
     parser.error("--watch must be nonnegative")
@@ -59,12 +59,12 @@ with device:
         print("PASS 4 idle caret transitions and reuse of both prepared pages")
         raise SystemExit(0)
     if args.memory_report:
-        stages = [("empty", 0), ("full", 32), ("scroll", 32), ("edited", 32), ("cleared", 0)]
+        stages = [("empty", 0), ("full", 100), ("scroll", 100), ("edited", 100), ("cleared", 0)]
         samples = []
         counters = {f"{region}_{metric}" for region in ("internal", "psram")
                     for metric in ("free", "largest", "low")}
         device.write(b":m2mem\n")
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             line = device.readline().decode(errors="replace").strip()
             if not line:
@@ -101,6 +101,7 @@ with device:
             "M2EDIT expand=x^2-1",
             "M2EDIT fraction=4/115",
             "DRAFTWRAP result=1",
+            "HISTORY 100/32 PASS",
             "M2EDIT PASS",
         )
         deadline = time.monotonic() + 15
@@ -112,7 +113,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "M2EDIT")):
+                if line.startswith(("ERROR", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "HISTORY", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")
@@ -126,6 +127,8 @@ with device:
                 print(line, flush=True)
             if line.startswith("SCROLL frames=48 "):
                 values = dict(field.split("=") for field in line.split()[1:])
+                if (values.get("history"),values.get("rows_psram"),values.get("layout_psram")) != ("100","100","1"):
+                    raise SystemExit("Expected 100 rows and sampled layout buffers in PSRAM")
                 print(f"{48_000_000 / int(values['elapsed_us']):.1f} submitted frames/s")
                 raise SystemExit(0)
             if line.startswith("ERROR"):

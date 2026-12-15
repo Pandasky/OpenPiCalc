@@ -7,6 +7,7 @@
 #include "memory_workload.hpp"
 #include "editor_checks.hpp"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include <M5GFX.h>
 #include <lgfx/v1/platforms/esp32p4/Panel_DSI.hpp>
 #include "esp_lcd_panel_ops.h"
@@ -18,6 +19,15 @@
 #include <cstring>
 #include <new>
 #include <stdexcept>
+
+namespace openpicalc::ui {
+void* allocate_storage(std::size_t bytes) {
+    if (void* p=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) return p;
+    if (void* p=heap_caps_malloc(bytes,MALLOC_CAP_8BIT)) return p;
+    throw std::bad_alloc();
+}
+void free_storage(void* p) noexcept { heap_caps_free(p); }
+}
 
 namespace {
 using namespace openpicalc::ui;
@@ -87,7 +97,8 @@ void draw_layout(const Layout& view,int x,int y,uint32_t color) {
     }
 }
 void draw_plain(const SheetLine& line,int axis,uint32_t color) {
-    const auto& text=line.kind==RowKind::message ? editor.result : editor.history[line.index].answer;
+    std::string_view text=line.kind==RowKind::message ? std::string_view(editor.result)
+                                                       : std::string_view(editor.history[line.index].answer);
     const int size=line.math.plain_size, step=(6*size+4)/8;
     for (const auto& row:line.math.rows) {
         if (axis+row.bottom<=0) continue;
@@ -396,12 +407,15 @@ void touch_scroll_test(bool ready) {
     // Display-only fixture: exercise the normal rendering path and preserve the user's session.
     Editor fixture;
     Worksheet trial;
+    int64_t layout_us=0;
     try {
-        for (int i=0;i<16;++i) {
+        for (size_t i=0;i<Editor::history_limit/2;++i) {
             fixture.history.push_back({"factor(x^2-1)","(x-1)*(x+1)"});
             fixture.history.push_back({"1/3+1/6","1/2"});
         }
+        const auto start=esp_timer_get_time();
         trial=vertical_sheet(fixture,screen.width(),tabs_top());
+        layout_us=esp_timer_get_time()-start;
     } catch (const std::bad_alloc&) { puts("ERROR benchmark allocation"); return; }
     std::swap(editor,fixture);
     std::swap(sheet,trial);
@@ -430,8 +444,16 @@ void touch_scroll_test(bool ready) {
     retained=saved_retained;
     dirty=true;
     if (count!=51) { printf("ERROR scroll benchmark completed %d/51\n",count); return; }
-    printf("SCROLL frames=48 elapsed_us=%lld mean_render_us=%lld max_render_us=%lld\n",
-           (long long)elapsed,(long long)(sum/48),(long long)peak);
+    // The temporary sheet is back in trial. Inspect actual addresses, even
+    // when the platform allocator fell back to regular RAM.
+    const auto rows_external=std::count_if(fixture.history.begin(),fixture.history.end(),
+        [](const Calculation& row) { return esp_ptr_external_ram(&row); });
+    const bool layout_external=esp_ptr_external_ram(trial.lines.data()) &&
+        esp_ptr_external_ram(trial.lines.back().math.marks.data());
+    printf("SCROLL frames=48 elapsed_us=%lld mean_render_us=%lld max_render_us=%lld "
+           "history=%u rows_psram=%u layout_psram=%d layout_us=%lld\n",
+           (long long)elapsed,(long long)(sum/48),(long long)peak,
+           unsigned(fixture.history.size()),unsigned(rows_external),int(layout_external),(long long)layout_us);
 }
 
 namespace {
@@ -505,6 +527,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("DRAFTWRAP result=1");
+        if (auto issue=openpicalc::diagnostics::check_history_windows(screen.width(),tabs_top())) {
+            printf("ERROR M2EDIT history %s\n",issue);
+            return;
+        }
+        puts("HISTORY 100/32 PASS");
         puts("M2EDIT PASS");
     } catch (const std::exception& e) {
         printf("ERROR M2EDIT %s\n",e.what());

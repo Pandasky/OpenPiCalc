@@ -7,7 +7,7 @@ namespace openpicalc::ui {
 namespace {
 // Keep only row boundaries for unbounded Giac text. The display reads visible
 // characters from the original answer instead of allocating a Mark for each one.
-Layout plain(const std::string& text,int size,int width,bool right) {
+Layout plain(std::string_view text,int size,int width,bool right) {
     Layout result;
     const int step=(6*size+4)/8;
     const int columns=std::max(1,width/step);
@@ -27,6 +27,7 @@ Layout plain(const std::string& text,int size,int width,bool right) {
 }
 static Worksheet compose_rows(const Editor& editor,int width,int height,int scroll,bool retain) {
     Worksheet sheet;
+    if (retain) sheet.lines.reserve(2*editor.history.size()+2);
     const int margin=Worksheet::margin;
     const int available=std::max(1,width-2*margin);
     sheet.scroll=std::max(0,scroll);

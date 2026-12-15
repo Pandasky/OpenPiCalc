@@ -15,7 +15,7 @@ struct SheetLine {
     bool select_range(Editor& editor,int x1,int y1,int x2,int y2) const;
 };
 struct Worksheet {
-    std::vector<SheetLine> lines;
+    std::vector<SheetLine,StorageAllocator<SheetLine>> lines;
     int scroll = 0;
     int scroll_limit = 0;
     static constexpr int margin=24;

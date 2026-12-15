@@ -16,6 +16,18 @@ extern "C" const char* caseval(const char*);
 namespace {
 using giac::caseval;
 
+// This limits Giac objects, independent of the number of visible worksheet rows.
+// Discard after caseval so e.g. ans(-32) can still read the previous 32nd result.
+constexpr std::size_t history_limit=32;
+void trim_history(giac::vecteur& items) {
+    if (items.size()<=history_limit) return;
+    auto keep=items.end()-history_limit;
+    // imvector::erase only clears moved elements. Release any references that
+    // would survive a bulk prefix removal in unused capacity.
+    for (auto it=items.begin(); it!=keep; ++it) *it=giac::gen(0);
+    items.erase(items.begin(),keep);
+}
+
 // Inspect the original tree too: evaluating a call, division or assignment may
 // have removed the very operation that makes regrouping inappropriate.
 bool polynomial(const giac::gen& value,const giac::context& ctx,unsigned depth=0) {
@@ -62,13 +74,19 @@ Result Session::evaluate(const std::string& expression) {
     const auto before=giac::history_out(ctx).size();
 #endif
     const char* raw = caseval(expression.c_str());
+#ifndef OPENPICALC_RAW_GIAC
+    // Snapshot the change before eviction. At steady state both sizes stay at 32.
+    auto& inputs=giac::history_in(ctx);
+    auto& outputs=giac::history_out(ctx);
+    const bool appended=outputs.size()==before+1 && inputs.size()==outputs.size();
+    trim_history(inputs);
+    trim_history(outputs);
+#endif
     if (!raw)
         return {false, "no result"};
     std::string text(raw);
 #ifndef OPENPICALC_RAW_GIAC
-    auto& outputs=giac::history_out(ctx);
-    const auto& inputs=giac::history_in(ctx);
-    if (outputs.size()==before+1 && inputs.size()==outputs.size() &&
+    if (appended &&
         outputs.back().type==giac::_SYMB && polynomial(inputs.back(),*ctx) &&
         polynomial(outputs.back(),*ctx)) {
         // Operate on the evaluated value, never evaluate the user's input twice.
@@ -85,7 +103,7 @@ Result Session::evaluate(const std::string& expression) {
         }
     }
 #endif
-    // Giac also uses undef for mathematically undefined results.
-    return {text != "undef", text};
+    // Out-of-window history lookups return a diagnostic string, not an answer.
+    return {text != "undef" && text.rfind("GIAC_ERROR:",0)!=0, text};
 }
 }

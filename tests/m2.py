@@ -9,7 +9,7 @@ objects = sorted((root / "build/core-host").glob("*.o"))
 if not objects:
     raise SystemExit("Run python ports/esp32p4/build_core.py host first")
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--session-history", action="store_true", help="Compare unbounded and bounded session histories")
+parser.add_argument("--session-history", action="store_true", help="Check production history limits and memory after warm-up")
 history_test = parser.parse_args().session_history
 source = "tests/session_history.cpp" if history_test else "tests/m2.cpp"
 executable = root / "build" / ("session-history.exe" if history_test else "m2-test.exe")
@@ -19,7 +19,7 @@ subprocess.run([root / ".deps/zig/ziglang/zig.exe", "c++", "-target", "x86_64-wi
                 "ui/layout.cpp", "ui/keyboard.cpp", "ui/worksheet.cpp", "core/giac_session.cpp", *objects, "-o", executable],
                cwd=root, env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(root / ".deps/zig-cache")), check=True)
 if history_test:
-    for mode in ("core", "editor", "release", "bounded"):
+    for mode in ("core", "editor"):
         result = subprocess.run([executable, mode], cwd=root, check=True, text=True, stdout=subprocess.PIPE)
         for line in result.stdout.splitlines():
             if line.startswith(mode+",") or (mode == "core" and line.startswith("mode,")):

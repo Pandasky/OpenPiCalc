@@ -1,5 +1,6 @@
 #pragma once
 
+#include "storage.hpp"
 #include <bitset>
 #include <string>
 #include <string_view>
@@ -15,11 +16,17 @@ inline bool uses_math_characters(std::string_view text) {
 }
 
 struct FractionSpan { int begin,bar,end; };
-std::vector<FractionSpan> fraction_spans(const std::string& text,const std::vector<int>& bars);
-std::string_view function_before(const std::string& text,int open);
+std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector<int>& bars);
+std::string_view function_before(std::string_view text,int open);
 
 struct Layout;
-struct Calculation { std::string input, answer; std::vector<int> fraction_bars; };
+struct Calculation {
+    using Text=std::basic_string<char,std::char_traits<char>,StorageAllocator<char>>;
+    Text input, answer;
+    std::vector<int> fraction_bars;
+    Calculation(std::string_view expression,std::string_view result,const std::vector<int>& bars={})
+        : input(expression), answer(result), fraction_bars(bars) {}
+};
 struct HistorySelection {
     size_t index;
     bool answer;
@@ -30,8 +37,8 @@ struct HistorySelection {
 
 struct Editor {
     static constexpr int limit = 128;
-    static constexpr size_t history_limit = 32;
-    std::deque<Calculation> history;
+    static constexpr size_t history_limit = 100;
+    std::deque<Calculation,StorageAllocator<Calculation>> history;
     std::optional<HistorySelection> selection;
     void select_history(size_t index, bool answer);
     bool latest_large = false;
@@ -83,12 +90,12 @@ struct MathRow {
     int x, top, width, bottom, begin, end;
 };
 struct Layout {
-    std::vector<MathRow> rows; // Empty for an ordinary single-line formula.
+    std::vector<MathRow,StorageAllocator<MathRow>> rows; // Empty for an ordinary single-line formula.
     int plain_size=0; // Long text is drawn directly from the source, one visible row at a time.
     const MathRow* row_at(int y) const;
-    std::vector<Mark> marks;
-    std::vector<Stop> stops;
-    std::vector<Field> fields;
+    std::vector<Mark,StorageAllocator<Mark>> marks;
+    std::vector<Stop,StorageAllocator<Stop>> stops;
+    std::vector<Field,StorageAllocator<Field>> fields;
     int width = 0, above = 0, below = 0;
     Stop caret(int offset) const;
     const Field* field_at(int offset) const;
@@ -98,11 +105,11 @@ struct Layout {
 
 // Convert the history typesetter's fractions into editable Frac fields.
 void restore_fractions(std::string& text,std::vector<int>& bars);
-void include_hidden_delimiters(const std::string& text,const std::vector<int>& bars,
+void include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end);
 
 // Coordinates are relative to the left edge and the expression's math axis.
-Layout layout(const std::string& text, bool result = false, int font_px = 32,
+Layout layout(std::string_view text, bool result = false, int font_px = 32,
               const std::vector<int>* fraction_bars = nullptr,bool stack_linear = false,
               int max_width=0);
 }

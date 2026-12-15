@@ -64,14 +64,25 @@ void history_checks() {
     editor.press("Frac"); editor.press("Enter");
     check(editor.error && editor.input=="()/()" && editor.history.size()==5,"incomplete submission retains draft and history");
     editor.press("Clear");
-    for (int i=0;i<35;++i) { type(editor,std::to_string(i)); editor.press("Enter"); }
-    check(editor.history.size()==32 && editor.history.front().input=="3","bounded session history retains newest 32");
+    for (int i=0;i<103;++i) { type(editor,std::to_string(i)); editor.press("Enter"); }
+    check(editor.history.size()==100 && editor.history.front().input=="3" && editor.history.back().answer=="102",
+          "visible history retains the latest 100 successful pairs");
     auto oldest=compose(editor,1280,300,100000);
     check(row(oldest,RowKind::expression).top==0 && oldest.scroll<100000,"vertical scroll reaches oldest expression and clamps");
     const auto& recall=row(oldest,RowKind::answer);
     oldest.tap(editor,recall.x-12,recall.axis);
     editor.press("Enter");
     check(editor.input=="3","padded historical answer touch target");
+    editor.press("Clear");
+    editor.press("ans(-33)");
+    editor.press("Enter");
+    check(editor.error && editor.input=="ans(-33)" && editor.history.size()==100 &&
+          editor.history.front().input=="3","expired reference preserves draft and all visible rows");
+    editor.press("Clear");
+    type(editor,"2*x*3");
+    editor.press("Enter");
+    check(!editor.error && editor.result=="6*x" && editor.history.front().input=="4",
+          "regroup still works after a full CAS window and an out-of-range request");
     Editor wide;
     wide.history.push_back({"10^200",std::string("1")+std::string(200,'0')});
     auto large=compose(wide,1280,300);
@@ -94,6 +105,24 @@ void history_checks() {
     wide.press("Clear");
     wide.press("7"); wide.recall(0,true);
     check(wide.error && wide.input=="7" && wide.cursor==1,"oversize recall preserves draft and cursor");
+
+    Editor big;
+    for (int n=130;n<230;++n) {
+        big.press("10^"+std::to_string(n));
+        big.press("Enter");
+    }
+    check(big.history.size()==100 && big.history.front().answer.size()==131 &&
+          big.history.back().answer.size()==230,"100 multi-line answers retain every digit");
+    const auto scroll=vertical_sheet(big,1280,300);
+    check(scroll.lines.size()==201 && row(scroll,RowKind::answer,0).math.rows.back().end==131 &&
+          row(scroll,RowKind::answer,99).math.rows.back().end==230,
+          "100 long answers scroll with complete oldest and newest rows");
+    big.press("+");
+    check(big.error && big.input.empty() && big.history.size()==100,"oversize continuation preserves rows");
+    big.recall(0,false);
+    big.press("Enter");
+    check(!big.error && big.result.size()==131 && big.history.front().input=="10^131",
+          "recall an evicted power and re-evaluate after a rejected continuation");
 }
 void backspace_checks() {
     Editor ed;
@@ -882,7 +911,7 @@ int main() {
     {
         Editor workload;
         auto redraw=[&] { (void)compose(workload,1280,300); };
-        check(openpicalc::diagnostics::fill_history(workload,redraw),"memory diagnostic commits 32 verified Giac answers");
+        check(openpicalc::diagnostics::fill_history(workload,redraw),"memory diagnostic commits 100 verified Giac answers");
         check(vertical_sheet(workload,1280,300).scroll_limit>0,"memory diagnostic history can scroll");
         check(openpicalc::diagnostics::correct_fraction(workload,redraw),"memory diagnostic recalls and edits inner denominator");
     }
@@ -930,6 +959,8 @@ int main() {
     }
     check(aligned,"vertical translation matches independent layout from newest to oldest");
     history_checks();
+    const auto history_issue=openpicalc::diagnostics::check_history_windows(1280,300);
+    check(!history_issue,history_issue ? history_issue : "100 rows, 32 CAS pairs, edit oldest fraction and roll over");
     Keyboard keys;
     Editor from_keys;
     for (int start : {100,640,1050}) {

@@ -16,14 +16,14 @@ struct Box {
 
 // Annotated Frac templates are whole operands even next to a linear slash.
 struct Typesetter {
-    const std::string& s;
+    std::string_view s;
     bool output;
     bool stack_linear;
     std::vector<FractionSpan> spans;
     std::vector<Box> boxes;
     Layout view;
 
-    Typesetter(const std::string& text,bool result,const std::vector<int>* bars,bool stack)
+    Typesetter(std::string_view text,bool result,const std::vector<int>* bars,bool stack)
         : s(text), output(result), stack_linear(stack || !bars),
           spans(bars ? fraction_spans(text,*bars) : std::vector<FractionSpan>{}) {}
 
@@ -292,7 +292,7 @@ struct Typesetter {
     }
 };
 }
-void include_hidden_delimiters(const std::string& text,const std::vector<int>& bars,
+void include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end) {
     // The user selects visible glyphs. Complete only crossed template boundaries,
     // from innermost to outermost, leaving a single selected field on its own.
@@ -333,7 +333,7 @@ void restore_fractions(std::string& text,std::vector<int>& bars) {
     }
     text.swap(draft);
 }
-Layout layout(const std::string& text,bool result,int font_px,const std::vector<int>* fraction_bars,
+Layout layout(std::string_view text,bool result,int font_px,const std::vector<int>* fraction_bars,
               bool stack_linear,int max_width) {
     Typesetter t{text,result,fraction_bars,stack_linear};
     int id=t.parse(0,int(text.size()),font_px);

@@ -18,7 +18,7 @@ bool fill_history(ui::Editor& editor, Redraw redraw) {
         {{"diff","x","Power","2","Next","Next","x"},"2*x"},
         {{"Frac","2","Next","Frac","3","Next","4"},"8/3"}
     };
-    for (unsigned i=0;i<32;++i) {
+    for (unsigned i=0;i<ui::Editor::history_limit;++i) {
         const Example& example=cases[i%4];
         for (const char* key:example.keys) {
             editor.press(key);
@@ -51,6 +51,6 @@ bool correct_fraction(ui::Editor& editor, Redraw redraw) {
         editor.press(key);
         redraw();
     }
-    return !editor.error && editor.history.size()==32 && editor.result=="10/3";
+    return !editor.error && editor.history.size()==ui::Editor::history_limit && editor.result=="10/3";
 }
 }
