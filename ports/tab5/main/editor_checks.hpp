@@ -36,13 +36,38 @@ inline const char* check_product_recall() {
         mixed.marks[1].kind!=ui::Mark::dot || mixed.marks[3].kind!=ui::Mark::times)
         return "recalled dot and typed cross";
     editor.press("Enter");
-    // Giac may preserve the factor order unless simplify is requested explicitly.
-    if (editor.error || (editor.result!="2*x*3" && editor.result!="6*x"))
+    if (editor.error || editor.result!="6*x" || editor.history.size()!=2 ||
+        editor.history.back().input!="2*x*3" || editor.history.back().answer!="6*x")
         return "mixed product evaluation";
     editor.recall(1,false);
     const auto copied=editor.draft_layout();
     if (copied.marks.size()!=5 || copied.marks[1].kind!=ui::Mark::dot ||
         copied.marks[3].kind!=ui::Mark::dot) return "recall both product dots";
+    editor.press("Clear");
+    editor.recall(1,true);
+    const auto answer=editor.draft_layout();
+    if (editor.input!="6*x" || editor.cursor!=3 || answer.marks.size()!=3 ||
+        answer.marks[1].kind!=ui::Mark::dot)
+        return "recall grouped answer";
+    return nullptr;
+}
+
+inline const char* check_polynomials() {
+    ui::Editor editor;
+    struct Example { const char* input; const char* answer; };
+    const Example examples[] = {
+        {"2*x*3","6*x"}, {"2*x+3*x","5*x"}, {"x+x","2*x"}, {"x*x","x^2"},
+        {"x^(2)*x^(3)","x^5"}, {"2*(x+1)*3","6*(x+1)"}, {"(x+1)^2","(x+1)^2"},
+        {"x^2/x","x^2/x"}, {"(x^2-1)/(x-1)","(x^2-1)/(x-1)"},
+        {"2*sin(x)*3","2*sin(x)*3"}, {"factor(x^2-1)","(x-1)*(x+1)"},
+        {"expand((x+1)^2)","x^2+2*x+1"}, {"simplify(2*x*3)","6*x"},
+    };
+    for (const auto& example:examples) {
+        editor.press(example.input);
+        editor.press("Enter");
+        if (editor.error || editor.result!=example.answer ||
+            editor.history.back().input!=example.input) return example.input;
+    }
     return nullptr;
 }
 

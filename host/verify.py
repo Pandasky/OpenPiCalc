@@ -43,7 +43,7 @@ def main():
     subprocess.run([zig, "dlltool", "-m", "i386:x86-64", "-d", "host/giacxcas.def",
                     "-l", "build/giacxcas.lib"], check=True, cwd=ROOT, env=env)
     subprocess.run([zig, "c++", "-std=c++17", "-O1", "-target", "x86_64-windows-gnu",
-                    "core/giac_session.cpp", "host/main.cpp", "build/giacxcas.lib",
+                    "-DOPENPICALC_RAW_GIAC", "core/giac_session.cpp", "host/main.cpp", "build/giacxcas.lib",
                     "-o", exe], check=True, cwd=ROOT, env=env)
     env["PATH"] = str(dll.parent) + os.pathsep + env["PATH"]
     with (ROOT / "tests/m1.tsv").open(encoding="utf-8", newline="") as stream:

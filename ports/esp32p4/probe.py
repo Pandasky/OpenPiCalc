@@ -115,6 +115,8 @@ def main():
             cc = tools / "riscv32-esp-elf-gcc.exe"
         else:
             flags += ["-std=gnu++17", "-fno-strict-aliasing"]
+            if source.name == "giac_session.cpp":
+                flags += ["-isystem", SRC]
             if source.parent == SRC:
                 flags += ["-DHAVE_CONFIG_H", "-DIN_GIAC", "-DGIAC_GENERIC_CONSTANTS"]
             if source.name == "input_parser.cc":

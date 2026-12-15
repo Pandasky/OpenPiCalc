@@ -485,6 +485,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("PRODUCT RECALL PASS");
+        if (auto issue=openpicalc::diagnostics::check_polynomials()) {
+            printf("ERROR M2EDIT polynomial %s\n",issue);
+            return;
+        }
+        puts("POLYNOMIAL PASS");
         if (auto issue=openpicalc::diagnostics::check_expand_recall(screen.width(),tabs_top())) {
             printf("ERROR M2EDIT %s\n",issue);
             return;

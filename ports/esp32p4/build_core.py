@@ -87,9 +87,17 @@ def build(target):
         staging.replace(archive)
         print("Built", archive)
     else:
-        exe = out / "open-picalc.exe"
-        subprocess.run([*cxx, *arch, "-Os", "-Wl,--gc-sections", ROOT / "host/main.cpp",
-                        ROOT / "core/giac_session.cpp", *objects, "-o", exe], env=env, check=True)
+        link_host(cxx, arch, objects, out, env)
+
+
+def link_host(cxx, arch, objects, out, env):
+    # Keep an unmodified caseval reference for the pre-policy measurements.
+    for name, flags in (("open-picalc.exe", ["-isystem", probe.SRC]),
+                        ("giac-reference.exe", ["-DOPENPICALC_RAW_GIAC"])):
+        exe = out / name
+        subprocess.run([*cxx, *arch, "-std=c++17", "-Os", "-fno-strict-aliasing", *flags,
+                        "-Wl,--gc-sections", ROOT / "host/main.cpp", ROOT / "core/giac_session.cpp",
+                        *objects, "-o", exe], env=env, check=True)
         verify(exe)
 
 

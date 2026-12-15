@@ -5,6 +5,8 @@ idf_component_register(SRCS "serial.cpp" "touch.cpp" "${root}/ui/editor.cpp" "${
                        LDFRAGMENTS "giac.lf")
 set(archive "${root}/build/core-p4/libgiac.a")
 if(NOT CMAKE_SCRIPT_MODE_FILE)
+    set_source_files_properties("${root}/core/giac_session.cpp" PROPERTIES
+        COMPILE_OPTIONS "-isystem;${root}/build/p4-probe/src;-fno-strict-aliasing")
     add_prebuilt_library(openpicalc_giac "${archive}")
     idf_build_set_property(__LDGEN_LIBRARIES "${archive}" APPEND)
     idf_build_set_property(__LDGEN_DEPENDS "${archive}" APPEND)

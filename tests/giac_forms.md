@@ -2,6 +2,8 @@
 
 2026-12-14 在 Windows 主机和 Tab5 的 `3470d9c` 固件上，用相同的 Giac 源码构建比较 29 题的 5 种写法。设备通过 COM7 接收表达式，在本机求值。本次只增加测量脚本和文档，未改变 Enter。
 
+后续已在计算会话中实现下述选择性化简。本文数据来自改动前的固件，不能用作新固件性能数据。当前主机行为见[项目说明](../README.md)。
+
 ## 建议与边界
 
 建议在计算会话中只对可确认为整数系数的普通多项式尝试 `regroup`，同一输入只求值一次。先覆盖未赋值的标量变量、整数、加减乘、括号、正整数次幂。遇到显式命令、赋值、等式、除法、负指数、根式、函数调用、近似数或无法确认的类型时，沿用原求值路径。保留原式和结果两个对象，后续绘图仍需根据原式判断定义域。仅凭文本中没有除号不能判断表达式是否安全，尤其是变量绑定了其他表达式时。
@@ -43,9 +45,9 @@ Tab5 在空行点 2、×、x、×、3，光标停在末尾。按 Enter，当前�
 
 ## 复测
 
-从仓库根目录执行。依赖已构建的 `build/core-host/open-picalc.exe`。第一条不接硬件，重新运行主机 Giac 并检查已存记录。第二条需要运行支持 `:mem` 的固件和未被占用的串口，不会刷机，但会更新 Giac 会话历史。两端都应使用未赋值的 x。新报告路径必须不存在。
+从仓库根目录执行。依赖 `ports/esp32p4/build_core.py host` 生成的两个主机程序。第一条不接硬件，重新运行主机 Giac 并检查已存记录。第二条需要运行支持 `:mem` 的固件和未被占用的串口，不会刷机，但会更新 Giac 会话历史。第二条默认对照新固件，连接旧版 `3470d9c` 时另加 `--reference`。两端都应使用未赋值的 x。新报告路径必须不存在。
 
 ```powershell
-& C:/Espressif/tools/python/python.exe tests/giac_forms.py --check tests/results/tab5-giac-forms-20261214.tsv
+& C:/Espressif/tools/python/python.exe tests/giac_forms.py --reference --check tests/results/tab5-giac-forms-20261214.tsv
 & C:/Espressif/tools/python/v5.4.2/venv/Scripts/python.exe tests/giac_forms.py --port COM7 --report build/giac-forms-repeat.tsv
 ```

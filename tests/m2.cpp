@@ -1,4 +1,5 @@
 #include "../ui/editor.hpp"
+#include "../core/session.hpp"
 #include "../ui/caret_blink.hpp"
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
@@ -224,7 +225,7 @@ void product_recall_checks() {
     Editor simplified=mixed;
     simplified.press("Enter");
     simplified.press("simplify"); simplified.press("(");
-    simplified.recall(simplified.history.size()-1,true);
+    simplified.recall(simplified.history.size()-1,false);
     simplified.press("Enter");
     check(simplified.result=="6*x","explicit simplify of recalled mixed product returns 6*x");
     mixed.cursor=2;
@@ -822,7 +823,48 @@ void history_selection_checks() {
           "coefficient expansion over the limit preserves the original draft");
 }
 
+void polynomial_checks() {
+    auto& session=openpicalc::Session::current();
+    auto evaluates=[&](const char* expr,const char* expected) {
+        const auto result=session.evaluate(expr);
+        if (!result.ok || result.text!=expected)
+            std::cerr<<expr<<" expected "<<expected<<" got "<<result.text<<'\n';
+        check(result.ok && result.text==expected,expr);
+    };
+    evaluates("2*x*3","6*x");
+    evaluates("ans()","6*x");
+    evaluates("2*x*3-6*x","0");
+    evaluates("3*y+2*y","5*y");
+    evaluates("(-2)*x*3","-6*x");
+    evaluates("2*xy*3","6*xy");
+    evaluates("2*x*3+4/2","2*x*3+2");
+    evaluates("2*x*3+sqrt(4)","2*x*3+2");
+    evaluates("2*x*3+diff(x^2,x)","2*x*3+2*x");
+    evaluates("2*x*3+factor(x^2-1)","2*x*3+(x-1)*(x+1)");
+    evaluates("x^2/x+2*x*3","x^2/x+2*x*3");
+    evaluates("(2*x)*(3*x)","6*x^2");
+    evaluates("x^2*x^(-1)","x^2/x");
+    evaluates("sqrt(x)*sqrt(x)","sqrt(x)*sqrt(x)");
+    evaluates("0.1*x+0.2*x","0.1*x+0.2*x");
+    evaluates("3*x/2+x/2","3*x/2+x/2");
+    evaluates("a:=2*x*3","2*x*3");
+    evaluates("a+a","2*x*3+2*x*3");
+    evaluates("purge(a)","2*x*3");
+    evaluates("a+a","2*a");
+    evaluates("b:=0","0");
+    evaluates("b:=b+1","1");
+    evaluates("b","1");
+    evaluates("purge(b)","1");
+    Editor ed;
+    type(ed,"2x+3x"); ed.press("Enter");
+    check(ed.result=="5*x" && ed.history.back().input=="2*x+3*x",
+          "implicit coefficients group without changing the saved input");
+    const auto error=openpicalc::diagnostics::check_polynomials();
+    check(!error,error ? error : "shared polynomial and bypass cases");
+}
+
 int main() {
+    polynomial_checks();
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
     check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
