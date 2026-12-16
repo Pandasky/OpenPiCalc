@@ -2,3 +2,4 @@
 /build/
 /backups/
 __pycache__/
+/.local/

@@ -1,0 +1,38 @@
+M2 720x1280 touch=attached taps=0 page=[123 + -] input=[] result=[] history=0 latest=compact pages=3 refresh=2736 frames=84 scroll=0 pan=0 render_us=10 caret=off paints=2 keyboard=touch angle=RAD history_setup=1
+1/3 + 1/6 -> 1/2
+factor(x^2-1) -> (x-1)*(x+1)
+diff(x*sin(x),x) -> sin(x)+x*cos(x)
+factor(x^2-4) -> (x-2)*(x+2)
+1+*2 -> ERROR undef
+1/3 + 1/6 -> 1/2
+PASS 6/6 (COM7, one device session)
+OPERATORS PASS
+PRODUCT RECALL PASS
+POLYNOMIAL PASS
+M2EDIT expand=x^2-1
+M2EDIT fraction=4/115
+DRAFTWRAP result=1
+HISTORY 100/32 PASS
+MODES SIM PASS
+APPROX PASS
+CATALOG PASS
+M2EDIT PASS
+SCROLL frames=48 elapsed_us=1397280 mean_render_us=11308 max_render_us=12088 history=100 rows_psram=100 layout_psram=1 layout_us=33521
+34.4 submitted frames/s
+caret=on frame=138 paints=55
+caret=off frame=139 paints=55
+caret=on frame=140 paints=55
+caret=off frame=141 paints=55
+caret=on frame=142 paints=55
+PASS 4 idle caret transitions and reuse of both prepared pages
+M2MEM stage=empty history=0 internal_free=462027 internal_largest=376832 internal_low=462027 psram_free=24749540 psram_largest=24641536 psram_low=24749540
+M2MEM stage=full history=100 internal_free=456275 internal_largest=376832 internal_low=454079 psram_free=24730348 psram_largest=24641536 psram_low=24711588
+M2MEM stage=scroll history=100 internal_free=456275 internal_largest=376832 internal_low=454111 psram_free=24570396 psram_largest=24117248 psram_low=24557196
+M2MEM stage=edited history=100 internal_free=456335 internal_largest=376832 internal_low=454051 psram_free=24733004 psram_largest=24641536 psram_low=24558472
+M2MEM stage=cleared history=0 internal_free=456795 internal_largest=376832 internal_low=456751 psram_free=24749420 psram_largest=24641536 psram_low=24739040
+M2MEM PASS
+PASS 5 memory stages (COM7)
+OOM error [out of memory]
+OOM retry [1/2]
+OOM PASS
+M2 720x1280 touch=attached taps=0 page=[123 + -] input=[] result=[] history=0 latest=compact pages=3 refresh=4537 frames=953 scroll=0 pan=0 render_us=416 caret=on paints=866 keyboard=touch angle=RAD history_setup=1

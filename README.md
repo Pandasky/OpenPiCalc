@@ -22,6 +22,18 @@ Tab5 在竖屏输入 `12+34` 后接入 A164。预期横屏仍显示 `12+34│`�
 
 **验证范围**　电脑测试可模拟 A164 寄存器、按键队列、抖动和断连。`--editor-test` 中的 `MODES SIM PASS` 在板端也使用模拟总线。真机需另用 `tests/tab5_ui_status.py COM7 --watch 60` 核对 `720x1280 … keyboard=touch` 与 `1280x720 … keyboard=A164`，并点按两种方向的屏幕。串口号按实际连接替换。
 
+### M2.2 触屏验收
+
+2026-12-16，用户在 Tab5 固件 `e8d3f2b` 上按步骤完成三项触屏验收，均通过。
+
+| 操作 | 实测结果 |
+|---|---|
+| 输入 `1/3+1/6`，点顶栏 ≈。点两次历史原式，再按 Enter | 先得 `0.5`，调回后得 `1/2` |
+| 从 Functions 分别输入 `log(100)` 和 `ln(1)` | 依次得 `2` 和 `0` |
+| 从 Menu → Catalog → Powers 插入指定底数的对数，先填底数 2，按 Next 填真数 8。调回原式，将底数和真数分别改为 4、16 | 先得 `3`，修改后得 `2` |
+
+电脑端 M2 共 591 项检查通过。Tab5 另行完成了 [板端自动回归](tests/results/tab5-m2-regression-e8d3f2b.txt) 和 [五阶段内存采样](tests/results/tab5-m2-memory-e8d3f2b.json)。串口记录覆盖自动检查，表中触屏结果来自用户反馈。A164 的 Ctrl+Enter、Ctrl+K 和目录导航已通过模拟按键测试，仍待实体键盘验证。
+
 ### M2.2 单次近似
 
 在 Tab5 的空草稿输入 `1/3+1/6`，光标位于 6 右侧。按 Enter 得 `1/2`。再输入同一题，点顶栏角度单位左侧的 `≈`，或在接入的 A164 上按 Ctrl+Enter，得到 `≈ 0.5`。再次用 Enter 提交原式，仍得到 `1/2`。空草稿、历史选中或菜单打开时不能用近似键提交。
@@ -30,7 +42,7 @@ Tab5 在竖屏输入 `12+34` 后接入 A164。预期横屏仍显示 `12+34│`�
 
 **内核与测试**　`Session::Evaluation::approximate` 作用于一次提交。Giac 对本次求得的值调用 `evalf(1,ctx)`，将近似值写回同一条输出，使 `ans()` 与显示一致。原始输入不套 `approx(...)`，不改变全局求值模式或角度。赋值仍按原式执行一次，存储值保留原本精度。未能给出数值的符号结果可能仍含变量。此模式仅用于项目的源码版内核，对照程序继续使用原生 caseval。
 
-电脑端执行 `python tests/m2.py`、`python tests/m2.py --oom-test`、`python tests/m2.py --session-history`，覆盖竖屏与横屏命中、模拟 A164、输入错误、历史上限、舍入和故障恢复。新版固件的 `--editor-test` 会额外打印 `APPROX PASS`。触屏和 A164 实物仍需分别验收。
+电脑端执行 `python tests/m2.py`、`python tests/m2.py --oom-test`、`python tests/m2.py --session-history`，覆盖竖屏与横屏命中、模拟 A164、输入错误、历史上限、舍入和故障恢复。新版固件的 `--editor-test` 会额外打印 `APPROX PASS`。触屏实测结果见上方验收表。
 
 ### M2.2 函数目录与对数
 
