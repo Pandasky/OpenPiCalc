@@ -239,6 +239,17 @@ int main(int argc,char** argv) {
         editor->reset_draft();
         report(1000,"clear_ui");
     }
+    // Probe both ends directly. Calling ans/quest here would shift the full window.
+    for (auto evaluation:{Session::Evaluation::standard,Session::Evaluation::approximate}) {
+        for (auto bad:{"0/0","1+*2","ans(-33)"}) {
+            require(!session.evaluate(bad,evaluation).ok,"invalid expression was accepted");
+            require(in.size()==32 && out.size()==32 &&
+                    in.front().print(ctx)=="diff(x*sin(x),x)" &&
+                    out.front().print(ctx)=="sin(x)+x*cos(x)" &&
+                    in.back().print(ctx)=="2*x+3*x" && out.back().print(ctx)=="5*x",
+                    "failed evaluation changed full history");
+        }
+    }
     // Each new evaluation advances the window, including history queries.
     check_value("ans()","5*x");
     check_value("ans(-3)","sin(x)+x*cos(x)");
@@ -257,5 +268,24 @@ int main(int argc,char** argv) {
     check_value("v","7");
     check_value("q(5)","36");
     check_value("1/3+1/6","1/2");
-    std::fprintf(stderr,"PASS %s: 1000 results, retention, full clear, variables and function\n",argv[1]);
+    // The two processes check different queries so neither sees the other's entry.
+    in.clear();
+    out.clear();
+    if (editor) {
+        for (auto key:{"16+1","Enter","0/0","Enter"}) editor->press(key);
+        require(editor->error && editor->input=="0/0" && editor->cursor==3 &&
+                editor->history.size()==1 && editor->history.back().answer=="17",
+                "error must keep the editable draft and previous worksheet row");
+        check_value("quest()","16+1");
+        for (auto key:{"Del","2","Enter"}) editor->press(key);
+        require(!editor->error && editor->input.empty() && editor->result=="0" &&
+                editor->history.size()==2 && editor->history.back().input=="0/2",
+                "corrected draft must append exactly one successful row");
+    } else {
+        check_value("16+1","17");
+        require(!session.evaluate("1+*2").ok,"reject malformed expression after reset");
+        check_value("ans()","17");
+        check_value("1/3+1/6","1/2");
+    }
+    std::fprintf(stderr,"PASS %s: 1000 results, retention, full clear, failure recovery, variables and function\n",argv[1]);
 }

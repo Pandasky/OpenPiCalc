@@ -186,6 +186,7 @@ Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax sy
         const char* raw=caseval(expression.c_str());
 #endif
         std::string text(raw ? raw : "no result");
+        auto valid_result=[&] { return raw && text!="undef" && text.rfind("GIAC_ERROR:",0)!=0; };
 #ifndef OPENPICALC_RAW_GIAC
         if (raw && appended &&
             outputs.back().type==giac::_SYMB && polynomial(inputs.back(),*ctx) &&
@@ -203,13 +204,9 @@ Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax sy
                 // Giac rejected the optional rewrite. Keep the valid original result.
             }
         }
-        if (mode==Evaluation::approximate) {
+        if (mode==Evaluation::approximate && valid_result()) {
             // Use the computed value, so assignments run once and quest() keeps
             // the original input. Never toggle the context's global numeric mode.
-            if (!raw || text=="undef" || text.rfind("GIAC_ERROR:",0)==0) {
-                discard_new_history();
-                return {false,std::move(text)};
-            }
             if (!appended) {
                 discard_new_history();
                 return {false,"No value to approximate"};
@@ -229,12 +226,18 @@ Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax sy
                 return {false,"Approximation failed"};
             }
         }
-        // Finish all allocating work before evicting the oldest successful pair.
         if (openpicalc_take_bf_failure()) throw std::bad_alloc();
-        trim_history(inputs);
-        trim_history(outputs);
 #endif
-        const bool ok=raw && text != "undef" && text.rfind("GIAC_ERROR:",0)!=0;
+        const bool ok=valid_result();
+#ifndef OPENPICALC_RAW_GIAC
+        // A failed submission must not replace ans()/quest() or evict a valid pair.
+        if (ok) {
+            trim_history(inputs);
+            trim_history(outputs);
+        } else {
+            discard_new_history();
+        }
+#endif
         return {ok, std::move(text)};
     } catch (const std::bad_alloc&) {
 #ifndef OPENPICALC_RAW_GIAC

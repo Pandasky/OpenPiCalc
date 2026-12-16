@@ -246,9 +246,14 @@ inline const char* check_history_windows(int width,int height) {
     ui::Editor editor;
     if (auto issue=prepare_recall_history(editor)) return issue;
     auto& session=openpicalc::Session::current();
+    // A bad submission must preserve row 69, the oldest of the last 32 answers.
+    if (session.evaluate("0/0").ok) return "accepted 0/0";
     const auto first=session.evaluate("ans(-32)");
     if (!first.ok || first.text!="69" || session.evaluate("ans(-33)").ok)
         return "32 Giac pairs";
+    // The successful lookup became the latest answer. The failed one must not.
+    const auto latest=session.evaluate("ans()");
+    if (!latest.ok || latest.text!="69") return "ans after failed lookup";
     {
         auto sheet=ui::vertical_sheet(editor,width,height);
         const auto& oldest=sheet.lines.back();
