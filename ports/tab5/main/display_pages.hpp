@@ -3,6 +3,29 @@
 #include <cstdint>
 
 namespace openpicalc {
+// A rebuilt worksheet may still be waiting for a writable page or for DMA.
+// Ignore queued input until the first restored frame has reached the screen.
+class WorksheetRecovery {
+public:
+    void fail() { phase=Phase::missing; }
+    bool missing() const { return phase==Phase::missing; }
+    bool pending() const { return phase==Phase::rebuilt || phase==Phase::submitted; }
+    void rebuilt() {
+        if (missing() || pending()) phase=Phase::rebuilt;
+    }
+    void submitted(uint32_t epoch) {
+        if (phase!=Phase::rebuilt) return;
+        first_frame=epoch;
+        phase=Phase::submitted;
+    }
+    void refresh(uint32_t epoch) {
+        if (phase==Phase::submitted && epoch-first_frame>=2) phase=Phase::ready;
+    }
+private:
+    enum class Phase { ready, missing, rebuilt, submitted } phase=Phase::ready;
+    uint32_t first_frame=0;
+};
+
 // IDF 5.4.2 selects the requested page in the DMA completion ISR, before
 // calling on_refresh_done. Allow two subsequent callbacks before reusing a
 // retired page, including when submission races a callback on another core.

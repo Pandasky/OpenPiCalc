@@ -1,6 +1,7 @@
 // Host experiment only. Do not link its allocator or history mutation into firmware.
 #include "../core/session.hpp"
 #include "../ui/editor.hpp"
+#include "../ui/input.hpp"
 #include "../ports/tab5/main/memory_checks.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -90,6 +91,16 @@ void check_value(const char* expression,const char* expected) {
 }
 
 #ifdef OPENPICALC_OOM_TEST
+void fail_layout(const openpicalc::ui::Editor& editor) {
+    failure=Fail::next;
+    try { openpicalc::ui::compose(editor,720,592); }
+    catch (const std::bad_alloc&) {
+        require(failure==Fail::none,"unexpected layout allocation failure");
+        return;
+    }
+    require(false,"layout allocation failure was not reached");
+}
+
 void check_delete_undo_failure() {
     using namespace openpicalc::ui;
     auto denied=[](Editor& editor,Fail stage) {
@@ -111,7 +122,19 @@ void check_delete_undo_failure() {
     catch (const std::bad_alloc&) {}
     require(std::exchange(failure,Fail::none)==Fail::none && pending.selection &&
             pending.history.size()==1 && pending.input=="(1)/(2)","failed Del lost its target");
-    pending.press("Del");
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter router{pending,keys,bar};
+    for (bool physical:{false,true}) {
+        fail_layout(pending);
+        require(router.dispatch("Del",physical,true)==InputUpdate::relayout &&
+                pending.selection && pending.selection->index==0 && pending.selection->answer &&
+                pending.history.size()==1 && pending.history.front().answer=="7" &&
+                pending.input=="(1)/(2)" && pending.cursor==6 && !pending.can_redo(),
+                "hidden Del must request a redraw without deleting history or the draft");
+    }
+    require(!compose(pending,720,592).lines.empty(),"redraw before retrying Del");
+    require(router.dispatch("Del",false)==InputUpdate::relayout,"visible Del retry");
     require(pending.history.empty() && pending.input=="(1)/(2)","retry deleted the denominator");
     pending.press("Undo");
     require(pending.history.size()==1 && pending.history.front().answer=="7","retry is undoable");
@@ -197,6 +220,17 @@ void check_save_failure(const giac::context* ctx,const char* seed,const std::str
     require(draft.error && draft.result=="Done, not saved" &&
             draft.input=="v:=v+1" && draft.cursor==5 && draft.can_undo(),
             "save failure must distinguish completed evaluation and keep the draft");
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter router{draft,keys,bar};
+    for (bool physical:{false,true}) {
+        fail_layout(draft);
+        require(router.dispatch("Enter",physical,true)==InputUpdate::relayout &&
+                draft.error && draft.result==Editor::unsaved_notice && draft.input=="v:=v+1" &&
+                draft.cursor==5 && draft.can_undo() && draft.history.size()==rows &&
+                inputs->size()==1 && outputs->size()==1,
+                "hidden Enter must request a redraw without repeating an assignment");
+    }
     for (auto key:{"Up","Del","Undo","Redo","Undo"}) draft.press(key);
     require(draft.error && draft.result==Editor::unsaved_notice && draft.input=="v:=v+1" &&
             draft.cursor==5,"restoring a history row must retain the failed-save warning");
@@ -221,7 +255,8 @@ void check_save_failure(const giac::context* ctx,const char* seed,const std::str
     draft.press("Redo");
     draft.press("Redo");
     require(draft.input=="v:=v+1" && draft.cursor==5,"redo after save failure");
-    for (auto key:{"Clear","v","Enter"}) draft.press(key);
+    for (auto key:{"Clear","v","Enter"})
+        require(router.dispatch(key,true)==InputUpdate::relayout,"visible submission after redraw");
     require(!draft.error && draft.input.empty() && draft.result==exact &&
             draft.history.size()==std::min(rows+1,Editor::history_limit) &&
             draft.history.front().input==(rows==Editor::history_limit ? "v:=v+1" : "16+1") &&

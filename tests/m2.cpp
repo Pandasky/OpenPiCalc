@@ -1010,6 +1010,15 @@ void input_routing_checks() {
           ed.input=="7" && ed.history.empty(),"dismissing a menu over Enter never submits the draft");
     check(down(approx,true).update==Update::none && router.dispatch("Approx",true,true)==Update::none,
           "unavailable layout disables Approx even with a valid draft");
+    const auto hidden_enter=down(enter,true);
+    check(hidden_enter.wait_release && hidden_enter.update==Update::relayout &&
+          ed.input=="7" && ed.history.empty(),"hidden Enter only requests a redraw and consumes the contact");
+    for (bool physical:{false,true}) {
+        for (auto key:{"Clear","Undo","Redo","1","Enter","Left","Up","Menu","Catalog","logBase"})
+            check(router.dispatch(key,physical,true)==Update::relayout && !bar.open() &&
+                  ed.input=="7" && ed.cursor==1 && !ed.error && ed.history.empty() &&
+                  ed.can_undo() && !ed.can_redo(),"redraw retry preserves draft, focus and undo state");
+    }
     const auto retry=down(touch.paper(),true);
     check(retry.wait_release && retry.update==Update::relayout && ed.input=="7" && ed.history.empty(),
           "retrying layout consumes the tap without submitting");
@@ -1445,6 +1454,29 @@ int main() {
     blink.restart(started+650000);
     check(blink.visible(started+650000) && blink.visible(started+1149999) && !blink.visible(started+1150000),
           "editing during the dark phase restarts a full visible interval");
+    openpicalc::WorksheetRecovery recovery;
+    recovery.rebuilt();
+    check(!recovery.pending() && !recovery.missing(),"ordinary layout never blocks input");
+    recovery.fail();
+    recovery.submitted(50); // The error page itself cannot restore editing.
+    recovery.refresh(53);
+    check(recovery.missing() && !recovery.pending(),"warning frames leave the worksheet unavailable");
+    recovery.rebuilt();
+    recovery.refresh(56);
+    check(recovery.pending() && !recovery.missing(),"no edits before a restored frame can be submitted");
+    recovery.submitted(56);
+    recovery.refresh(57);
+    check(recovery.pending(),"a single racing refresh cannot resume editing");
+    recovery.fail();
+    recovery.refresh(58);
+    check(recovery.missing(),"another failed redraw cancels the previous recovery");
+    recovery.rebuilt();
+    recovery.submitted(UINT32_MAX);
+    recovery.submitted(0);
+    recovery.refresh(0);
+    check(recovery.pending(),"recovery waits across refresh counter wrap");
+    recovery.refresh(1);
+    check(!recovery.missing() && !recovery.pending(),"first restored frame resumes input after two refreshes");
     openpicalc::DisplayPages ring;
     uint32_t epoch=UINT32_MAX-1;
     check(ring.writable(epoch)==1,"initial draw avoids active page zero");

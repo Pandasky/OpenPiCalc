@@ -23,6 +23,10 @@ inline const char* check_input_modes() {
     ed.history.push_back({"2*x+3","2*x+3"});
     for (auto k:{"Frac","1","Next","2"}) route.dispatch(k,portrait.physical);
     const int original=ed.cursor;
+    // Simulate a missing layout without exhausting the device heap.
+    if (route.touch_down(portrait,719,1279,true).update!=InputUpdate::relayout ||
+        ed.input!="(1)/(2)" || ed.cursor!=original || ed.error || ed.history.size()!=1)
+        return "touch Enter during layout retry";
     const auto before=compose(ed,720,592);
     if (before.lines.empty() || before.lines.front().kind!=RowKind::draft) return "portrait draft";
     struct Sim {
@@ -136,6 +140,9 @@ inline const char* check_input_modes() {
     press(0xbb); // Up to the latest answer
     if (!ed.selection || !ed.selection->answer || ed.selection->index+1!=rows)
         return "A164 select latest answer";
+    if (route.dispatch("Del",device.attached,true)!=InputUpdate::relayout || !ed.selection ||
+        !ed.selection->answer || ed.selection->index+1!=rows || ed.history.size()!=rows ||
+        ed.input!="12+34" || ed.cursor!=cursor) return "A164 Del during layout retry";
     press(0x8d);
     if (ed.selection || ed.history.size()+1!=rows || ed.input!="12+34" || ed.cursor!=cursor)
         return "A164 delete history";

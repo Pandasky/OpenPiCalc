@@ -358,7 +358,7 @@ Tab5 工程位于 `ports/tab5`。为 16 MiB Flash 配置单一 14 MiB factory �
 
 ## M2.1 单题内存错误恢复
 
-按 Enter 时，若解析、求值或结果准备遇到可恢复的分配失败，工作表应显示 `out of memory`，保留当前草稿、分式和光标，便于缩小题目后重算。触屏和 A164 共用这一流程。若工作表本身无法排版，Tab5 会丢弃可重新生成的排版缓存，提示 `Out of memory / Tap here to redraw`。点计算区只重画，不会再次执行表达式。
+按 Enter 时，若解析、求值或结果准备遇到可恢复的分配失败，工作表应显示 `out of memory`，保留当前草稿、分式和光标，便于缩小题目后重算。触屏和 A164 共用这一流程。若工作表本身无法排版，Tab5 会丢弃可重新生成的排版缓存，提示 `Out of memory / Tap here to redraw`。点计算区或按 Enter、Del 只请求重绘。恢复画面显示前的按键不会保存到下一次输入。若看到 `Done, not saved`，说明表达式已执行，重新提交前先检查变量。详见[排版失败后的输入保护](tests/session_stability.md#排版失败后的输入保护)。
 
 这版修改了 Giac 源码副本，首次构建需重新运行 `python ports/esp32p4/build_core.py both`。电脑端运行 `python tests/m2.py --oom-test`，再用 `python ports/tab5/build.py` 生成固件。详见[故障注入和板端复测方法](tests/session_stability.md#单题内存错误恢复)。
 

@@ -3,8 +3,11 @@
 
 namespace openpicalc::ui {
 InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool layout_unavailable) {
-    if (action=="Approx" && (layout_unavailable || !editor.can_approximate()))
-        return InputUpdate::none;
+    // The displayed warning hides the draft and focus. Consume the retry before
+    // routing any action that could edit a selection or repeat a submission.
+    if (layout_unavailable)
+        return action.empty() || action=="Approx" ? InputUpdate::none : InputUpdate::relayout;
+    if (action=="Approx" && !editor.can_approximate()) return InputUpdate::none;
 
     // A panel may consume Enter or translate it to a template. Only forward
     // the returned action, never the original key again.
@@ -40,7 +43,7 @@ TouchResponse InputRouter::touch_down(const Workspace& view,int x,int y,bool lay
         if (layout_unavailable) return {InputUpdate::relayout,true};
         return {InputUpdate::none,false};
     }
-    return {dispatch(keys.hit(view,x,y),view.physical,layout_unavailable),false};
+    return {dispatch(keys.hit(view,x,y),view.physical,layout_unavailable),layout_unavailable};
 }
 
 InputUpdate InputRouter::tap(const Worksheet& sheet,int x,int y) {

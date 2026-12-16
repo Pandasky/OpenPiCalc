@@ -82,7 +82,7 @@ Editor editor;
 Worksheet sheet;
 int scroll=0;
 bool retained=false, dirty=true;
-bool layout_unavailable=false;
+openpicalc::WorksheetRecovery recovery;
 CaretBlink blink;
 bool caret_in_view=false, submitted_caret_on=false;
 unsigned frames=0, paints=0;
@@ -200,7 +200,7 @@ bool paint_worksheet(PageState& page,bool show_caret) {
     if (!page.initialized) screen.fillRect(0,top,w,h,bg);
     else for (const auto& r:page.ink_bounds) screen.fillRect(r.x,r.y,r.w,r.h,bg);
     page.ink_bounds.clear();
-    if (layout_unavailable) {
+    if (recovery.missing()) {
         // Keep the save warning even if laying out the draft also failed.
         const char* warning=editor.error && editor.result==Editor::unsaved_notice
                             ? Editor::unsaved_notice : "Out of memory";
@@ -270,11 +270,11 @@ void worksheet() {
         retained=false;
         scroll=sheet.scroll;
     }
-    if (layout_unavailable) {
+    if (recovery.missing()) {
         // Clear the fixed warning on all three pages on their next use.
         for (auto& page:pages) page.initialized=false;
-        layout_unavailable=false;
     }
+    recovery.rebuilt();
     dirty=true;
 }
 void slide(int dy) {
@@ -422,7 +422,7 @@ bool present() {
         dpi->setDrawBuffer(buffers[index]);
         in_view=paint_worksheet(page,show_caret);
         const auto unit=Session::current().angle();
-        const bool enabled=!toolbar.open() && !layout_unavailable && editor.can_approximate();
+        const bool enabled=!toolbar.open() && !recovery.missing() && editor.can_approximate();
         if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
             page.approx_available!=enabled)
             draw_bar(unit,enabled);
@@ -457,7 +457,9 @@ bool present() {
         printf("ERROR DPI page submit %s\n",esp_err_to_name(error));
         return false;
     }
-    page_ring.submit(index,epoch());
+    const uint32_t submitted_at=epoch();
+    page_ring.submit(index,submitted_at);
+    recovery.submitted(submitted_at);
     // Both blink phases belong to one scene. An edit or a slide invalidates the previous pair.
     if (dirty) for (auto& old:pages) old.current=false;
     page.current=true;
@@ -523,7 +525,9 @@ static void poll_keyboard() {
     const uint8_t mods=dock.modifiers;
     dock.poll(now,keyboard_bus,[&](const std::string& key) {
         if (held) wait_release=true;
-        apply_update(router.dispatch(key,dock.attached,layout_unavailable));
+        // A poll can deliver several keys before present() runs.
+        if (recovery.pending()) return;
+        apply_update(router.dispatch(key,dock.attached,recovery.missing()));
         blink.restart(esp_timer_get_time());
     });
     dirty|=mods!=dock.modifiers;
@@ -546,6 +550,7 @@ static void poll_keyboard() {
 static void poll_input() {
     int x=0,y=0;
     bool down=screen.getTouch(&x,&y)>0;
+    if (recovery.pending()) wait_release=true;
     if (wait_release) {
         if (!down) { wait_release=false; held=false; }
         return;
@@ -557,12 +562,12 @@ static void poll_input() {
         previous_x=press_x=x;
         previous_y=press_y=y;
         drag=Drag::none;
-        const auto response=router.touch_down(view(),x,y,layout_unavailable);
+        const auto response=router.touch_down(view(),x,y,recovery.missing());
         wait_release=response.wait_release;
         apply_update(response.update);
         return;
     }
-    if (layout_unavailable || !view().paper().contains(press_x,press_y)) return;
+    if (recovery.missing() || !view().paper().contains(press_x,press_y)) return;
     const int shift=view().bar()+(retained ? scroll : 0);
     if (down) {
         int dx=x-press_x, dy=y-press_y;
@@ -589,6 +594,7 @@ static void poll_input() {
 }
 void touch_poll() {
     try {
+        if (recovery.pending()) recovery.refresh(epoch());
         poll_keyboard();
         bool was_held=held;
         poll_input();
@@ -606,8 +612,8 @@ void touch_poll() {
         drag=Drag::none;
         wait_release=held;
         dirty=true;
-        if (!layout_unavailable) puts("ERROR worksheet out of memory");
-        layout_unavailable=true;
+        if (!recovery.missing()) puts("ERROR worksheet out of memory");
+        recovery.fail();
     }
 }
 
@@ -763,7 +769,7 @@ void touch_editor_test(bool ready) {
 }
 
 void touch_oom_test(bool ready) {
-    if (!ready || held || toolbar.open() || layout_unavailable || editor.error ||
+    if (!ready || held || toolbar.open() || recovery.missing() || recovery.pending() || editor.error ||
         !editor.history.empty() || !editor.input.empty() || editor.can_undo() || editor.can_redo()) {
         puts("ERROR OOM requires an empty, idle worksheet");
         return;
@@ -797,7 +803,7 @@ void touch_oom_test(bool ready) {
 }
 
 void touch_prepare_history(bool ready) {
-    if (!ready || held || toolbar.open() || layout_unavailable) {
+    if (!ready || held || toolbar.open() || recovery.missing() || recovery.pending()) {
         puts("ERROR HISTORY requires an idle worksheet");
         return;
     }
