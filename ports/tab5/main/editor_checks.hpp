@@ -109,6 +109,40 @@ inline const char* check_input_modes() {
     if (menu.open() || ed.input!="log()" || ed.cursor!=4) return "catalog jump";
     tick(990000,0x81); tick(1000000,0x8a); tick(1010000,0x8a); tick(1020000,0xbd);
     if (ed.error || ed.result!="2") return "A164 log";
+
+    // Keep using the simulated dock. No further submissions are needed.
+    int64_t now=1020000;
+    auto event=[&](uint8_t raw) { tick(now+=10000,raw); };
+    auto press=[&](uint8_t raw) { event(raw); event(raw&0x7f); };
+    auto undo=[&] { event(0xc0); press(0xc2); event(0x40); }; // Ctrl+Z
+    event(0x3d); // Enter up
+    const auto rows=ed.history.size();
+    for (auto raw:{0x81,0x82,0x8c,0x83,0x84}) press(raw); // 12+34
+    event(0xb1); press(0xca); press(0xca); event(0x31); // Hold Aa for two Left presses.
+    auto selected34=[&] {
+        return ed.input=="12+34" && !ed.selection && ed.draft_selection &&
+               ed.draft_selection->begin()==3 && ed.draft_selection->end()==5;
+    };
+    if (!selected34()) return "A164 draft selection";
+    press(0x8d); // Del
+    if (ed.input!="12+" || ed.cursor!=3 || ed.draft_selection || ed.history.size()!=rows)
+        return "A164 delete selection";
+    undo();
+    if (!selected34()) return "A164 restore selection";
+    press(0x80); // Escape
+    if (ed.draft_selection || ed.input!="12+34") return "A164 cancel selection";
+
+    const int cursor=ed.cursor;
+    press(0xbb); // Up to the latest answer
+    if (!ed.selection || !ed.selection->answer || ed.selection->index+1!=rows)
+        return "A164 select latest answer";
+    press(0x8d);
+    if (ed.selection || ed.history.size()+1!=rows || ed.input!="12+34" || ed.cursor!=cursor)
+        return "A164 delete history";
+    undo();
+    if (device.modifiers || ed.selection || ed.draft_selection || ed.input!="12+34" ||
+        ed.cursor!=cursor || ed.history.size()!=rows || ed.history.back().input!="log(100)" ||
+        ed.history.back().answer!="2") return "A164 restore history";
     return nullptr;
 }
 

@@ -132,9 +132,10 @@ bool SheetLine::contains(int px,int py) const {
 }
 
 bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
-    if (!selected(editor) || !contains(x1,y1)) return false;
+    const bool draft=kind==RowKind::draft;
+    if (!contains(x1,y1) || (draft ? bool(editor.selection) : !selected(editor))) return false;
     // Use visible glyphs, including numerator and denominator on separate axes.
-    auto nearest=[&](int px,int py) {
+    auto nearest=[&](int px,int py,bool start) {
         const auto* row=math.row_at(py-axis);
         if (row && math.plain_size) {
             int step=(6*math.plain_size+4)/8;
@@ -143,14 +144,26 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
         int offset=-1, best=std::numeric_limits<int>::max();
         for (const auto& mark:math.marks) {
             if (row && (mark.y<row->top || mark.y>=row->bottom)) continue;
-            if (mark.kind!=Mark::letter && mark.kind!=Mark::dot) continue;
+            if (mark.kind!=Mark::letter && mark.kind!=Mark::dot && mark.kind!=Mark::times) continue;
+            // A drag starting in the blank margin must not select the last digit.
+            if (draft && start &&
+                (px<x+mark.x-6 || px>x+mark.x+mark.w+6 ||
+                 py<axis+mark.y-8 || py>axis+mark.y+mark.h+8)) continue;
             int dx=px-x-mark.x-mark.w/2, dy=py-axis-mark.y-mark.h/2;
             int distance=std::abs(dx)+3*std::abs(dy);
             if (distance<best) { best=distance; offset=mark.source; }
         }
         return offset;
     };
-    int from=nearest(x1,y1), to=nearest(x2,y2);
+    const int from=nearest(x1,y1,true), to=nearest(x2,y2,false);
+    if (draft) {
+        if (from>=0 && to>=0 && editor.select_draft(from+(from>to),to+(from<=to),math)) return true;
+        // A new drag from whitespace or across a template must not leave an old
+        // highlight active. The caller needs a repaint when we cancel it.
+        if (!editor.draft_selection) return false;
+        editor.draft_selection.reset();
+        return true;
+    }
     if (from<0 || to<0) return false;
     editor.selection->anchor=from+(from>to);
     editor.selection->focus=to+(from<=to);
@@ -162,7 +175,10 @@ bool Worksheet::tap(Editor& editor,int x,int y) const {
     if (!line || line->kind==RowKind::message) return false;
     if (line->kind==RowKind::draft) {
         if (editor.selection) editor.press("Escape");
-        else editor.cursor=line->math.hit(x-line->x,y-line->axis);
+        else {
+            editor.draft_selection.reset();
+            editor.cursor=line->math.hit(x-line->x,y-line->axis);
+        }
     } else {
         if (line->selected(editor)) editor.press("Enter");
         else editor.select_history(line->index,line->kind==RowKind::answer);

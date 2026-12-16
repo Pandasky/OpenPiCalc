@@ -27,7 +27,7 @@ struct alignas(std::max_align_t) Header { std::size_t bytes; };
 std::size_t live=0;
 // Deny one real C++ allocation at a selected stage of the host-only test.
 const giac::vecteur *inputs=nullptr, *outputs=nullptr;
-enum class Fail { none, next, evaluating, printing, saving };
+enum class Fail { none, next, evaluating, printing, saving, restoring };
 Fail failure=Fail::none;
 }
 
@@ -59,6 +59,10 @@ void operator delete[](void* p,std::size_t) noexcept { ::operator delete(p); }
 #ifdef OPENPICALC_OOM_TEST
 namespace openpicalc::ui {
 void* allocate_storage(std::size_t bytes) {
+    if (failure==Fail::restoring) {
+        failure=Fail::none;
+        throw std::bad_alloc();
+    }
     // Draft layout also uses this allocator, before Giac records the pair.
     if (failure==Fail::saving && inputs->size()==1 && outputs->size()==1) {
         failure=Fail::next; // Reporting the failed save must not need another allocation.
@@ -86,6 +90,84 @@ void check_value(const char* expression,const char* expected) {
 }
 
 #ifdef OPENPICALC_OOM_TEST
+void check_delete_undo_failure() {
+    using namespace openpicalc::ui;
+    auto denied=[](Editor& editor,Fail stage) {
+        failure=stage;
+        try { editor.press("Undo"); }
+        catch (const std::bad_alloc&) {
+            require(failure==Fail::none,"unexpected Undo allocation failure");
+            return true;
+        }
+        require(std::exchange(failure,Fail::none)==stage,"Undo swallowed allocation failure");
+        return false;
+    };
+
+    Editor pending;
+    pending.history.emplace_back("7","7");
+    for (auto key:{"Frac","1","Next","2","Up"}) pending.press(key);
+    failure=Fail::next;
+    try { pending.press("Del"); }
+    catch (const std::bad_alloc&) {}
+    require(std::exchange(failure,Fail::none)==Fail::none && pending.selection &&
+            pending.history.size()==1 && pending.input=="(1)/(2)","failed Del lost its target");
+    pending.press("Del");
+    require(pending.history.empty() && pending.input=="(1)/(2)","retry deleted the denominator");
+    pending.press("Undo");
+    require(pending.history.size()==1 && pending.history.front().answer=="7","retry is undoable");
+
+    Editor latest;
+    const std::string answer="1"+std::string(80,'0');
+    latest.history.emplace_back("10^80",answer);
+    latest.result=answer;
+    latest.latest_large=true;
+    latest.select_history(0,true);
+    latest.press("Del");
+    std::string{}.swap(latest.result); // Discard the capacity retained by clear().
+    for (auto stage:{"Undo result allocation","Undo redo stack allocation"}) {
+        require(denied(latest,Fail::next) && latest.history.empty() && latest.result.empty() &&
+                !latest.latest_large && latest.can_undo() && !latest.can_redo(),stage);
+        latest.result.reserve(answer.size()); // Next attempt reaches the redo stack.
+    }
+    latest.press("Undo");
+    require(latest.history.size()==1 && latest.result==answer && latest.latest_large &&
+            !latest.can_undo() && latest.can_redo(),"retry restoring the newest answer");
+
+    // Erasing near the front need not free a slot at the back. Find a real deque growth.
+    for (std::size_t n=3;n<=Editor::history_limit;++n) {
+        Editor draft;
+        draft.history.emplace_back("17","17");
+        draft.history.emplace_back("(1)/(3)","0.333333333333",std::vector<int>{3});
+        draft.history.back().approximate=true;
+        for (std::size_t i=2;i<n;++i) draft.history.emplace_back(std::to_string(i),"0");
+        for (auto key:{"Frac","1","Next","2"}) draft.press(key);
+        const auto original=draft.history;
+        draft.select_history(1,true);
+        draft.press("Del");
+        const auto deleted=draft.history;
+        if (!denied(draft,Fail::restoring)) continue;
+        auto matches=[&](const auto& rows) {
+            return draft.input=="(1)/(2)" && draft.cursor==6 && draft.fraction_bars==std::vector<int>{3} &&
+                   std::equal(rows.begin(),rows.end(),draft.history.begin(),draft.history.end(),
+                       [](const Calculation& a,const Calculation& b) {
+                           return a.input==b.input && a.answer==b.answer &&
+                                  a.approximate==b.approximate && a.fraction_bars==b.fraction_bars;
+                       });
+        };
+        require(matches(deleted) && draft.can_undo() && !draft.can_redo(),"failed Undo changed draft or rows");
+        draft.press("Undo");
+        require(matches(original) && draft.can_redo(),"retry after deque growth failure");
+        draft.press("Redo");
+        require(matches(deleted) && !draft.can_redo(),"Redo after retry must delete exactly one row");
+        draft.press("Undo");
+        draft.press("Undo");
+        require(draft.input=="(1)/()" && draft.cursor==5,"draft undo survived failed row restore");
+        std::puts("PASS history delete, failed Undo, retry and Redo");
+        return;
+    }
+    require(false,"Undo never reached a worksheet allocation");
+}
+
 void check_save_failure(const giac::context* ctx,const char* seed,const std::string& exact,
                         const char* approximate=nullptr) {
     using namespace openpicalc::ui;
@@ -115,6 +197,9 @@ void check_save_failure(const giac::context* ctx,const char* seed,const std::str
     require(draft.error && draft.result=="Done, not saved" &&
             draft.input=="v:=v+1" && draft.cursor==5 && draft.can_undo(),
             "save failure must distinguish completed evaluation and keep the draft");
+    for (auto key:{"Up","Del","Undo","Redo","Undo"}) draft.press(key);
+    require(draft.error && draft.result==Editor::unsaved_notice && draft.input=="v:=v+1" &&
+            draft.cursor==5,"restoring a history row must retain the failed-save warning");
     require(draft.history.size()==rows && draft.history.front().input=="16+1" &&
             draft.history.front().answer=="17" &&
             std::all_of(draft.history.begin()+1,draft.history.end(),[&](const Calculation& row) {
@@ -260,6 +345,7 @@ int main(int argc,char** argv) {
         check_value("ans()","1/2");
         std::puts("PASS 256 repeated scanner failures followed by ans()");
 #ifdef OPENPICALC_OOM_TEST
+        check_delete_undo_failure();
         check_save_failure(ctx,"v:=10^80","1"+std::string(79,'0')+"1");
         check_save_failure(ctx,"v:=0","1");
         check_save_failure(ctx,"v:=1/2","3/2","1.5");

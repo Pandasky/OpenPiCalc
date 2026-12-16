@@ -40,6 +40,12 @@ struct HistorySelection {
     int end() const { return anchor<focus ? focus : anchor; }
 };
 
+struct DraftSelection {
+    int anchor, focus; // Half-open character offsets; the caret tracks focus.
+    int begin() const { return anchor<focus ? anchor : focus; }
+    int end() const { return anchor<focus ? focus : anchor; }
+};
+
 struct Editor {
     static constexpr int limit = 128;
     static constexpr size_t history_limit = 100;
@@ -47,6 +53,8 @@ struct Editor {
     static_assert(sizeof(unsaved_notice)-1<=15, "Keep the recovery message in inline string storage");
     std::deque<Calculation,StorageAllocator<Calculation>> history;
     std::optional<HistorySelection> selection;
+    std::optional<DraftSelection> draft_selection;
+    bool select_draft(int anchor,int focus,const Layout& layout);
     void select_history(size_t index, bool answer);
     bool latest_large = false;
     std::string input;
@@ -60,7 +68,7 @@ struct Editor {
     bool can_approximate() const { return !input.empty() && !selection; }
     bool can_undo() const { return !undo_steps.empty(); }
     bool can_redo() const { return !redo_steps.empty(); }
-    void reset_draft(); // End the draft, including its undo history.
+    void reset_draft(); // A successful submission ends the current undo history.
 
 private:
     // Display only. Each bit indexes a '*' copied from history in the ASCII draft.
@@ -71,11 +79,17 @@ private:
         std::vector<int> fraction_bars;
         int cursor;
         bool latest_large, resume_answer;
+        std::optional<DraftSelection> range;
+        // Only a deletion owns a row. Redo needs just the index until it deletes again.
+        size_t row=history_limit;
+        std::optional<Calculation> removed;
     };
     static constexpr size_t undo_limit = 8;
     std::vector<SavedDraft> undo_steps, redo_steps;
     SavedDraft snapshot() const;
     void remember_edit();
+    void remove_row(size_t index,SavedDraft& undo);
+    void restore_edit(bool redo);
     void invalidate_last_answer() noexcept;
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);
@@ -83,10 +97,12 @@ private:
 };
 
 struct Mark {
-    enum Kind { letter, dot, times, line, slot } kind;
-    int x, y, w, h, font_px;
+    enum Kind : unsigned char { letter, dot, times, line, slot } kind;
     char character;
-    int source = -1;
+    unsigned char run=0; // Zero identifies structural characters outside editable runs.
+    int x, y, w, h, font_px, source;
+    Mark(Kind k,int x,int y,int w,int h,int font,char c,int offset=-1)
+        : kind(k),character(c),x(x),y(y),w(w),h(h),font_px(font),source(offset) {}
 };
 
 struct Stop { int offset, x, y, height; bool tappable; };
@@ -108,6 +124,7 @@ struct Layout {
     std::vector<Stop,StorageAllocator<Stop>> stops;
     std::vector<Field,StorageAllocator<Field>> fields;
     int width = 0, above = 0, below = 0;
+    bool same_run(int begin,int end) const;
     Stop caret(int offset) const;
     const Field* field_at(int offset) const;
     int move(int offset, const std::string& key) const;

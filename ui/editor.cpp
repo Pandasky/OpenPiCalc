@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <new>
+#include <type_traits>
 
 namespace openpicalc::ui {
 namespace {
@@ -223,7 +224,8 @@ Layout Editor::draft_layout(int width) const {
 
 Editor::SavedDraft Editor::snapshot() const {
     return {recalled_dots,input,fraction_bars,cursor,latest_large,
-            latest_large && !error && !result.empty() && !history.empty()};
+            latest_large && !error && !result.empty() && !history.empty(),
+            draft_selection,history_limit,std::nullopt};
 }
 
 void Editor::remember_edit() {
@@ -233,7 +235,62 @@ void Editor::remember_edit() {
     redo_steps.clear();
 }
 
-// Undo and redo must not resume an older answer after deletion or a failed save.
+// Transfer the row rather than duplicating its potentially large answer.
+void Editor::remove_row(size_t index,SavedDraft& undo) {
+    static_assert(std::is_nothrow_move_constructible_v<Calculation> &&
+                  std::is_nothrow_move_assignable_v<Calculation>);
+    undo.row=index;
+    undo.removed.emplace(std::move(history[index]));
+    history.erase(history.begin()+index);
+    if (index==history.size()) {
+        latest_large=false;
+        if (!error) result.clear();
+    }
+}
+
+void Editor::restore_edit(bool redo) {
+    auto& from=redo ? redo_steps : undo_steps;
+    auto& to=redo ? undo_steps : redo_steps;
+    if (from.empty()) return;
+    auto& previous=from.back();
+    // Complete allocations before moving a saved row so a failed Undo can be retried.
+    if (previous.resume_answer) {
+        const auto& last=previous.removed && previous.row==history.size()
+                         ? *previous.removed : history.back();
+        result.reserve(last.answer.size());
+    }
+    to.push_back(snapshot());
+    if (previous.removed) {
+        try {
+            history.emplace_back("","");
+        } catch (...) {
+            to.pop_back();
+            throw;
+        }
+        auto pos=history.begin()+previous.row;
+        std::move_backward(pos,history.end()-1,history.end());
+        *pos=std::move(*previous.removed);
+        to.back().row=previous.row;
+    } else if (previous.row!=history_limit) {
+        remove_row(previous.row,to.back());
+    }
+    // Restoring a history row leaves the draft untouched. In particular, don't
+    // hide a warning that an assignment completed but its row was not saved.
+    if (previous.row==history_limit || !error) {
+        if (previous.resume_answer) result=history.back().answer;
+        else result.clear();
+        error=false;
+    }
+    recalled_dots=previous.recalled_dots;
+    input=std::move(previous.input);
+    fraction_bars=std::move(previous.fraction_bars);
+    cursor=previous.cursor;
+    draft_selection=previous.range;
+    latest_large=previous.latest_large;
+    from.pop_back();
+}
+
+// After a failed save no snapshot may resume a stale answer.
 void Editor::invalidate_last_answer() noexcept {
     latest_large=false;
     for (auto* stack:{&undo_steps,&redo_steps}) {
@@ -246,6 +303,7 @@ void Editor::invalidate_last_answer() noexcept {
 
 void Editor::reset_draft() {
     selection.reset();
+    draft_selection.reset();
     undo_steps.clear();
     redo_steps.clear();
     recalled_dots.reset();
@@ -259,29 +317,51 @@ void Editor::reset_draft() {
 
 void Editor::insert_text(const std::string& text,int back,const std::vector<int>& bars,
                          size_t history_prefix) {
-    const auto size=input.size()+text.size();
+    const int first=draft_selection ? draft_selection->begin() : cursor;
+    const int last=draft_selection ? draft_selection->end() : cursor;
+    const int delta=int(text.size())-(last-first);
+    const int old_size=int(input.size());
+    const int size=old_size+delta;
     if (size>limit) { result="Input limit: 128 characters"; error=true; return; }
-    if (text.empty()) return;
-    // Complete potentially allocating operations before moving any existing slash offsets.
-    if (size>input.capacity()) input.reserve(size);
+    if (text.empty() && first==last) return;
+    // Replace as a single edit. Reserve before changing the selection or undo history.
+    if (size_t(size)>input.capacity()) input.reserve(size);
     fraction_bars.reserve(fraction_bars.size()+bars.size());
     remember_edit();
-    input.insert(cursor,text);
-    // Move the suffix backwards so overlapping offsets keep their original style.
-    for (int i=int(size)-1;i>=cursor+int(text.size());--i)
-        recalled_dots[i]=recalled_dots[i-int(text.size())];
+    input.replace(first,last-first,text);
+    const auto before=recalled_dots;
+    for (int i=last;i<old_size;++i) recalled_dots[i+delta]=before[i];
+    for (int i=size;i<old_size;++i) recalled_dots.reset(i);
     for (size_t i=0;i<text.size();++i)
-        recalled_dots[cursor+i]=i<history_prefix && text[i]=='*';
-    for (int& bar:fraction_bars) if (bar>=cursor) bar+=int(text.size());
-    for (int bar:bars) fraction_bars.push_back(cursor+bar);
-    cursor+=int(text.size())-back;
+        recalled_dots[first+i]=i<history_prefix && text[i]=='*';
+    // select_draft never includes a structural fraction bar.
+    for (int& bar:fraction_bars) if (bar>=last) bar+=delta;
+    for (int bar:bars) fraction_bars.push_back(first+bar);
+    draft_selection.reset();
+    cursor=first+int(text.size())-back;
     latest_large=false;
     result.clear();
     error=false;
 }
 
+bool Editor::select_draft(int anchor,int focus,const Layout& layout) {
+    if (selection) return false;
+    DraftSelection range{anchor,focus};
+    if (range.begin()<0 || range.end()>int(input.size())) return false;
+    if (anchor==focus) {
+        if (!draft_selection) return false;
+        draft_selection.reset();
+    } else {
+        if (!layout.same_run(range.begin(),range.end())) return false;
+        draft_selection=range;
+    }
+    cursor=focus;
+    return true;
+}
+
 void Editor::select_history(size_t index,bool answer) {
     if (index>=history.size()) return;
+    draft_selection.reset();
     const auto& item=history[index];
     const auto& text=answer ? item.answer : item.input;
     selection=HistorySelection{index,answer,0,int(text.size())};
@@ -348,6 +428,7 @@ static const char* focus_missing_field(Editor& editor) {
 bool Editor::history_key(const std::string& key) {
     if (key=="Escape") {
         selection.reset();
+        draft_selection.reset();
         return true;
     }
     if (key=="Up" || key=="Down") {
@@ -366,23 +447,26 @@ bool Editor::history_key(const std::string& key) {
                 std::swap(range.anchor,range.focus);
             int next=range.focus+(key=="Shift+Left" ? -1 : 1);
             if (next>=0 && next<=length && next!=range.anchor) range.focus=next;
+        } else if (!input.empty()) {
+            const int anchor=draft_selection ? draft_selection->anchor : cursor;
+            select_draft(anchor,cursor+(key=="Shift+Left" ? -1 : 1),draft_layout());
         }
         return true;
     }
     if (!selection) return false;
     const auto selected=*selection;
+    if (key=="Del") {
+        remember_edit(); // Keep the selection if allocation fails before the deletion.
+        remove_row(selected.index,undo_steps.back());
+        selection.reset();
+        return true;
+    }
     selection.reset();
     if (key=="Enter") {
         insert_selection(selected);
         return true;
     }
-    if (key!="Del") return false;
-    if (selected.index+1==history.size()) {
-        invalidate_last_answer();
-        if (!error) result.clear();
-    }
-    history.erase(history.begin()+selected.index);
-    return true;
+    return false;
 }
 
 void Editor::press(const std::string& key) {
@@ -390,25 +474,13 @@ void Editor::press(const std::string& key) {
     if (approximate && !can_approximate()) return;
     if (history_key(key)) return;
     if (key=="Undo" || key=="Redo") {
-        auto& from=key=="Undo" ? undo_steps : redo_steps;
-        auto& to=key=="Undo" ? redo_steps : undo_steps;
-        if (from.empty()) return;
-        to.push_back(snapshot());
-        auto& previous=from.back();
-        if (previous.resume_answer) result=history.back().answer;
-        else result.clear();
-        recalled_dots=previous.recalled_dots;
-        input=std::move(previous.input);
-        fraction_bars=std::move(previous.fraction_bars);
-        cursor=previous.cursor;
-        latest_large=previous.latest_large;
-        error=false;
-        from.pop_back();
+        restore_edit(key=="Redo");
         return;
     }
     if (key == "Enter" || approximate) {
         try {
             if (input.empty()) return;
+            draft_selection.reset(); // Enter submits the whole draft.
             if (const char* missing=focus_missing_field(*this)) {
                 result=missing;
                 error=true;
@@ -448,6 +520,11 @@ void Editor::press(const std::string& key) {
         return;
     }
     if (key == "Left" || key == "Right" || key == "Next") {
+        if (draft_selection) {
+            cursor=key=="Left" ? draft_selection->begin() : draft_selection->end();
+            draft_selection.reset();
+            if (key!="Next") return;
+        }
         // Skipping the empty subscript makes the default visible and undoable.
         if (key!="Left" && cursor>0 && input[cursor-1]==',' && input[cursor]==')') {
             const int open=argument_separator(input,cursor-1);
@@ -463,12 +540,14 @@ void Editor::press(const std::string& key) {
     }
     if (key == "Clear") {
         if (!input.empty()) remember_edit();
+        draft_selection.reset();
         fraction_bars.clear();
         recalled_dots.reset();
         input.clear();
         cursor=0;
     }
     else if (key == "Del") {
+        if (draft_selection) { insert_text("",0,{}); return; }
         if (!cursor) return;
         // At a field boundary Del may only move the caret.
         auto edited=input;
@@ -487,8 +566,8 @@ void Editor::press(const std::string& key) {
         }
         cursor=next_cursor;
     } else {
-        if (key==")" && input[cursor]==')') { ++cursor; return; }
-        if ((key==")" || key==",") && input[cursor]==',') {
+        if (!draft_selection && key==")" && input[cursor]==')') { ++cursor; return; }
+        if (!draft_selection && (key==")" || key==",") && input[cursor]==',') {
             int open=argument_separator(input,cursor);
             if (open>=0 && key==",") { ++cursor; return; }
             // The visible closing parenthesis follows the value, before the source comma.
@@ -500,7 +579,8 @@ void Editor::press(const std::string& key) {
         std::string insert = key;
         int back = 0;
         if (key=="logBase") { insert="log(,)"; back=1; }
-        else if (binary_template(key) || (key=="(" && binary_template(function_before(input,cursor)))) {
+        else if (binary_template(key) || (key=="(" && binary_template(function_before(input,
+                     draft_selection ? draft_selection->begin() : cursor)))) {
             insert=key=="(" ? "(,)" : key+"(,)"; back=2;
         }
         else if (key == "(") { insert = "()"; back = 1; }

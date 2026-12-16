@@ -169,6 +169,29 @@ struct Typesetter {
         }
         return join(a,b,z,std::move(parts));
     }
+    // Compute editable runs from the original boxes. Soft line breaks may split a
+    // run, and an oversized template may show source syntax that rotation hides.
+    void mark_runs() {
+        if (s.size()>Editor::limit) return;
+        std::bitset<Editor::limit> blocked, split;
+        for (const auto& span:spans) blocked.set(span.bar);
+        for (const auto& box:boxes) {
+            if (box.kind==radical)
+                for (int i=box.a;i<box.a+5;++i) blocked.set(i); // sqrt(
+            if (box.kind==power && box.b<int(s.size())) split.set(box.b);
+        }
+        unsigned char run=0;
+        int last=-2;
+        for (auto& mark:view.marks) {
+            if (mark.kind!=Mark::letter && mark.kind!=Mark::dot) continue;
+            const int i=mark.source;
+            if (blocked[i] || std::string_view("(),^").find(s[i])!=std::string_view::npos) continue;
+            if (i!=last+1 || split[i]) ++run;
+            mark.run=run;
+            last=i;
+        }
+    }
+
     void collect_parts(int id,std::vector<int>& parts) const {
         const auto& box=boxes[id];
         if (box.kind==sequence) {
@@ -369,13 +392,25 @@ Layout layout(std::string_view text,bool result,int font_px,const std::vector<in
     int id=t.parse(0,int(text.size()),font_px);
     if (max_width>0 && t.boxes[id].w>max_width) {
         t.wrap(id,max_width,font_px);
-        return std::move(t.view);
+    } else {
+        t.place(id,0,0);
+        t.view.width=t.boxes[id].w;
+        t.view.above=t.boxes[id].up;
+        t.view.below=t.boxes[id].down;
     }
-    t.place(id,0,0);
-    t.view.width=t.boxes[id].w;
-    t.view.above=t.boxes[id].up;
-    t.view.below=t.boxes[id].down;
+    if (!result && !stack_linear && fraction_bars) t.mark_runs();
     return std::move(t.view);
+}
+bool Layout::same_run(int begin,int end) const {
+    unsigned char run=0;
+    int count=0;
+    for (const auto& m:marks) {
+        if (m.source<begin || m.source>=end || !m.run) continue;
+        if (run && run!=m.run) return false;
+        run=m.run;
+        ++count;
+    }
+    return count==end-begin;
 }
 Stop Layout::caret(int offset) const {
     for (auto it=stops.rbegin();it!=stops.rend();++it)

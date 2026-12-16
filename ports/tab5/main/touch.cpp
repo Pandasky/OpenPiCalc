@@ -152,8 +152,18 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
     }
 }
 
-void highlight_selection(const SheetLine& line,int axis) {
-    constexpr uint32_t highlight=0x22685fu;
+constexpr uint32_t highlight=0x22685fu;
+void highlight_marks(const SheetLine& line,int axis,int begin,int end) {
+    for (const auto& mark:line.math.marks) {
+        if (mark.source<begin || mark.source>=end) continue;
+        if (mark.kind==Mark::letter || mark.kind==Mark::dot || mark.kind==Mark::times)
+            screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
+        else if (mark.kind==Mark::line && mark.h==0)
+            screen.fillRect(line.x+mark.x,axis+mark.y-1,mark.w,3,highlight);
+    }
+}
+
+void highlight_history(const SheetLine& line,int axis) {
     const auto& range=*editor.selection;
     const auto& item=editor.history[range.index];
     const auto& text=range.answer ? item.answer : item.input;
@@ -179,13 +189,7 @@ void highlight_selection(const SheetLine& line,int axis) {
                              line.math.above+line.math.below+4,4,highlight);
         return;
     }
-    for (const auto& mark:line.math.marks) {
-        if (mark.source<range.begin() || mark.source>=range.end()) continue;
-        if (mark.kind==Mark::letter || mark.kind==Mark::dot)
-            screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
-        else if (mark.kind==Mark::line && mark.h==0)
-            screen.fillRect(line.x+mark.x,axis+mark.y-1,mark.w,3,highlight);
-    }
+    highlight_marks(line,axis,range.begin(),range.end());
 }
 
 bool paint_worksheet(PageState& page,bool show_caret) {
@@ -218,7 +222,7 @@ bool paint_worksheet(PageState& page,bool show_caret) {
         }
         if (line.kind==RowKind::message) color=0xffaa88u;
         if (line.selected(editor)) {
-            highlight_selection(line,axis);
+            highlight_history(line,axis);
             color=ink;
         }
         if (line.approx_width) {
@@ -229,7 +233,9 @@ bool paint_worksheet(PageState& page,bool show_caret) {
         page.ink_bounds.push_back({line.x-3-line.approx_width,line.top+shift,
                                    line.math.width+8+line.approx_width,line.bottom-line.top});
         if (line.kind==RowKind::draft) {
-            if (const auto* field=line.math.field_at(editor.cursor); field && field->width>0)
+            if (const auto& range=editor.draft_selection)
+                highlight_marks(line,axis,range->begin(),range->end());
+            else if (const auto* field=line.math.field_at(editor.cursor); field && field->width>0)
                 screen.fillRoundRect(line.x+field->x-2,axis+field->axis-field->above-1,
                                      field->width+4,field->above+field->below+2,3,0x25453fu);
         }
@@ -243,7 +249,7 @@ bool paint_worksheet(PageState& page,bool show_caret) {
             }
         } else if (line.kind!=RowKind::draft || !editor.input.empty())
             draw_layout(line.math,line.x,axis,color);
-        if (line.kind==RowKind::draft && !editor.selection) {
+        if (line.kind==RowKind::draft && !editor.selection && !editor.draft_selection) {
             auto caret=line.math.caret(editor.cursor);
             int x=line.x+caret.x-2, y=axis+caret.y-caret.height/2;
             in_view=x>=0 && x<w && y<top+h && y+caret.height>top;
@@ -564,7 +570,8 @@ static void poll_input() {
             drag=Drag::vertical;
             if (std::abs(dx)>std::abs(dy)) {
                 auto origin=sheet.row_at(press_x,press_y-shift);
-                drag=origin && origin->selected(editor) ? Drag::selection : Drag::ignored;
+                const bool draft=origin && origin->kind==RowKind::draft && !editor.selection;
+                drag=draft || (origin && origin->selected(editor)) ? Drag::selection : Drag::ignored;
             }
             if (drag!=Drag::selection) apply_update(router.cancel_selection());
         }

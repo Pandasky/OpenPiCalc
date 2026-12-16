@@ -50,7 +50,7 @@ InputUpdate InputRouter::tap(const Worksheet& sheet,int x,int y) {
 }
 
 InputUpdate InputRouter::cancel_selection() {
-    if (!editor.selection) return InputUpdate::none;
+    if (!editor.selection && !editor.draft_selection) return InputUpdate::none;
     editor.press("Escape");
     return InputUpdate::repaint;
 }

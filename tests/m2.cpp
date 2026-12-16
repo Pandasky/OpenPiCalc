@@ -876,8 +876,12 @@ void history_selection_checks() {
           "keyboard selection inserts the same range and dot as touch");
     ed.press("Up"); ed.press("Del");
     check(ed.history.empty() && !ed.selection && ed.input=="1/(2*x)","Del removes pair only");
+    ed.press("Undo");
+    check(ed.history.size()==1 && ed.history.front().input=="2*x+3" && ed.input=="1/(2*x)",
+          "the first undo restores only the deleted history pair");
     ed.press("Undo"); ed.press("Undo"); ed.press("Undo");
-    check(ed.input.empty() && ed.result.empty() && !ed.latest_large,"undo cannot revive a deleted entry");
+    check(ed.input.empty() && ed.result=="2*x+3" && ed.latest_large,
+          "earlier draft undos resume the restored answer");
 
     Editor fraction;
     fraction.press("Frac"); type(fraction,"2x"); fraction.press("Next"); type(fraction,"45");
@@ -1387,7 +1391,12 @@ void catalog_checks() {
           "recall preserves fraction and log fields");
 }
 
+#include "edit_selection.hpp"
+#include "history_undo.hpp"
+
 int main() {
+    edit_selection_checks();
+    history_undo_checks();
     catalog_checks();
     approximation_checks();
     input_routing_checks();
