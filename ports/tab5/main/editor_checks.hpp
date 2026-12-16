@@ -2,8 +2,7 @@
 
 #include "a164.hpp"
 #include "../../../core/session.hpp"
-#include "../../../ui/keyboard.hpp"
-#include "../../../ui/worksheet.hpp"
+#include "../../../ui/input.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -19,8 +18,10 @@ inline const char* check_input_modes() {
         !keys.hit(portrait,70,655).empty() || keys.hit(portrait,650,660)!="Redo")
         return "touch regions";
     Editor ed;
+    Toolbar menu;
+    InputRouter route{ed,keys,menu};
     ed.history.push_back({"2*x+3","2*x+3"});
-    for (auto k:{"Frac","1","Next","2"}) ed.press(k);
+    for (auto k:{"Frac","1","Next","2"}) route.dispatch(k,portrait.physical);
     const int original=ed.cursor;
     const auto before=compose(ed,720,592);
     if (before.lines.empty() || before.lines.front().kind!=RowKind::draft) return "portrait draft";
@@ -35,13 +36,13 @@ inline const char* check_input_modes() {
         bool normal() { return true; }
     } bus;
     tab5::A164 device;
-    Toolbar menu;
     auto tick=[&](int64_t time,uint8_t raw=0xff) {
         bus.raw=raw;
+        auto update=InputUpdate::none;
         device.poll(time,bus,[&](const std::string& key){
-            auto action=menu.route(key);
-            if (!action.empty()) ed.press(std::string(action));
+            update=route.dispatch(key,device.attached);
         });
+        return update;
     };
     tick(0);
     bus.wired=true;
@@ -67,32 +68,46 @@ inline const char* check_input_modes() {
     tick(560000);
     if (device.attached || device.modifiers || !ed.selection ||
         ed.selection->end()!=4 || ed.cursor!=original+1) return "restore portrait";
-    ed.press("Escape");
-    keys.apply(keys.hit(portrait,600,690),ed);
+    route.cancel_selection();
+    route.touch_down(portrait,600,690); // Undo
     if (ed.input!="(1)/(2)" || ed.cursor!=original || ed.history.size()!=1 ||
         ed.fraction_bars!=std::vector<int>{3}) return "touch undo after unplug";
-    keys.apply("Redo",ed);
-    ed.press("Undo"); ed.press("7");
+    route.touch_down(portrait,650,660); // Redo
+    route.touch_down(portrait,600,690);
+    route.dispatch("7",portrait.physical);
     if (ed.can_redo() || ed.input!="(1)/(27)") return "redo branch";
 
-    ed.press("Clear");
-    ed.press("1/3+1/6");
+    for (auto k:{"Clear","1","/","3","+","1","/","6"}) route.dispatch(k,portrait.physical);
     bus.wired=true;
     tick(760000); tick(840000);
     tick(850000,0xc0); tick(860000,0xbd); // Ctrl+Enter
     tick(870000,0x3d); tick(880000,0x40); // releases
     if (device.modifiers || ed.history.size()!=2 || ed.result!="0.5" ||
         !ed.history.back().approximate) return "Ctrl+Enter";
-    ed.press("1/3+1/6");
-    tick(890000,0xbd);
-    if (ed.history.size()!=3 || ed.result!="1/2" || ed.history.back().approximate)
+
+    // Tap the original in landscape, then use A164 Enter to recall and Enter again to evaluate.
+    wide=compose(ed,landscape.width,landscape.paper_height());
+    auto source=std::find_if(wide.lines.begin(),wide.lines.end(),[&](const SheetLine& line) {
+        return line.kind==RowKind::expression && line.index+1==ed.history.size();
+    });
+    if (source==wide.lines.end()) return "missing approximate expression";
+    const auto down=route.touch_down(landscape,source->x,landscape.bar()+source->axis);
+    if (down.wait_release || down.update!=InputUpdate::none ||
+        route.tap(wide,source->x,source->axis)!=InputUpdate::repaint || !source->selected(ed) ||
+        !ed.input.empty() || ed.history.size()!=2) return "touch history selection";
+    if (tick(890000,0xbd)!=InputUpdate::relayout || ed.selection || ed.input!="(1)/(3)+(1)/(6)" ||
+        ed.cursor!=int(ed.input.size()) || !ed.result.empty() || ed.history.size()!=2)
+        return "A164 history insertion";
+    tick(900000,0x3d); // Enter up
+    if (tick(910000,0xbd)!=InputUpdate::relayout || ed.error || !ed.input.empty() ||
+        ed.history.size()!=3 || ed.result!="1/2" || ed.history.back().approximate)
         return "Enter after Ctrl release";
-    tick(900000,0xc0); tick(910000,0xb9); tick(920000,0x40); // Ctrl+K
+    tick(920000,0xc0); tick(930000,0xb9); tick(940000,0x40); // Ctrl+K
     if (menu.panel!=Toolbar::Panel::catalog) return "Ctrl+K";
-    tick(930000,0xba); tick(940000,0xcb); tick(950000,0xcb); // L, down twice
-    tick(960000,0xbd);
+    tick(950000,0xba); tick(960000,0xcb); tick(970000,0xcb); // L, down twice
+    tick(980000,0xbd);
     if (menu.open() || ed.input!="log()" || ed.cursor!=4) return "catalog jump";
-    tick(970000,0x81); tick(980000,0x8a); tick(990000,0x8a); tick(1000000,0xbd);
+    tick(990000,0x81); tick(1000000,0x8a); tick(1010000,0x8a); tick(1020000,0xbd);
     if (ed.error || ed.result!="2") return "A164 log";
     return nullptr;
 }
@@ -103,14 +118,17 @@ inline const char* check_approximation() {
         Editor draft;
         Toolbar menu;
         Keyboard keys;
-        auto button=display.approximate_button();
-        auto action=menu.hit(display,button.x+button.w/2,button.y+button.h/2);
-        if (action!="Approx" || keys.apply(action,draft)) return "approx touch region";
-        for (auto k:{"1","/","3","+","1","/","6"}) draft.press(k);
-        menu.route("Menu");
-        if (!menu.route(action).empty() || !menu.open()) return "disabled under menu";
-        menu.route("Escape");
-        keys.apply(menu.route(action),draft);
+        InputRouter route{draft,keys,menu};
+        auto key=[&](const char* action) { return route.dispatch(action,display.physical); };
+        const auto button=display.approximate_button();
+        auto approx=[&] { return route.touch_down(display,button.x+button.w/2,button.y+button.h/2); };
+        const auto empty=approx();
+        if (!empty.wait_release || empty.update!=InputUpdate::none) return "approx touch region";
+        for (auto k:{"1","/","3","+","1","/","6"}) key(k);
+        key("Menu");
+        if (approx().update!=InputUpdate::repaint || !menu.open()) return "disabled under menu";
+        key("Escape");
+        if (approx().update!=InputUpdate::relayout) return "approx submission";
         if (draft.history.size()!=1 || draft.history.back().input!="1/3+1/6" ||
             !draft.history.back().approximate || draft.result!="0.5") return "approx answer";
         if (Session::current().evaluate("ans()").text!="0.5") return "approx ans";
@@ -118,13 +136,21 @@ inline const char* check_approximation() {
         auto answer=std::find_if(sheet.lines.begin(),sheet.lines.end(),
                                  [](const SheetLine& l){return l.kind==RowKind::answer;});
         if (answer==sheet.lines.end() || !answer->approx_width ||
-            !sheet.tap(draft,answer->approx_left(),answer->axis) || !answer->selected(draft))
-            return "approx answer hit";
-        draft.press("Enter");
+            route.tap(sheet,answer->approx_left(),answer->axis)!=InputUpdate::repaint ||
+            !answer->selected(draft)) return "approx answer hit";
+        key("Enter");
         if (draft.input!="0.5" || draft.cursor!=3) return "approx marker copied";
-        draft.press("Clear");
-        draft.recall(0,false);
-        draft.press("Enter");
+        key("Clear");
+        sheet=compose(draft,display.width,display.paper_height());
+        auto expr=std::find_if(sheet.lines.begin(),sheet.lines.end(),
+                               [](const SheetLine& l){return l.kind==RowKind::expression;});
+        if (expr==sheet.lines.end()) return "missing original";
+        auto tap=[&] { return route.tap(sheet,expr->x,expr->axis); };
+        if (tap()!=InputUpdate::repaint || !expr->selected(draft) || !draft.input.empty() ||
+            tap()!=InputUpdate::relayout || draft.selection || draft.history.size()!=1 ||
+            draft.fraction_bars.size()!=2 || draft.cursor!=int(draft.input.size()))
+            return "two taps recall without evaluating";
+        key("Enter");
         if (draft.history.size()!=2 || draft.history.back().approximate || draft.result!="1/2")
             return "exact recall after approx";
     }
@@ -137,13 +163,10 @@ inline const char* check_catalog() {
     Editor ed;
     Toolbar menu;
     Keyboard keys;
-    auto tap=[&](Bounds b) {
-        auto key=menu.hit(portrait,b.x+b.w/2,b.y+b.h/2);
-        keys.apply(menu.route(key),ed);
-    };
-    keys.select("Functions");
-    const auto b=portrait.key(4,4,keys.columns());
-    keys.apply(menu.route(keys.hit(portrait,b.x+b.w/2,b.y+b.h/2)),ed);
+    InputRouter route{ed,keys,menu};
+    auto tap=[&](Bounds b) { route.touch_down(portrait,b.x+b.w/2,b.y+b.h/2); };
+    tap(portrait.tab(2)); // Functions
+    tap(portrait.key(4,4,keys.columns()));
     if (menu.panel!=Toolbar::Panel::catalog) return "open catalog";
     tap(menu.cell(portrait,0,int(Group::powers)));
     tap(menu.row_bounds(portrait,4));

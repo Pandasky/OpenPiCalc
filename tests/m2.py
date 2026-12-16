@@ -33,7 +33,7 @@ else:
 subprocess.run([zig, "c++", *target, *flags,
                 "-std=c++17", "-fno-strict-aliasing", "-isystem", root / "build/p4-probe/src",
                 "-Os", "-g0", "-Wl,--gc-sections", source, "ui/editor.cpp",
-                "ui/layout.cpp", "ui/keyboard.cpp", "ui/worksheet.cpp", "core/giac_session.cpp", *objects, "-o", executable],
+                "ui/layout.cpp", "ui/keyboard.cpp", "ui/input.cpp", "ui/worksheet.cpp", "core/giac_session.cpp", *objects, "-o", executable],
                cwd=root, env=env, check=True)
 if args.oom_test:
     subprocess.run([executable, "oom"], cwd=root, check=True, timeout=45)

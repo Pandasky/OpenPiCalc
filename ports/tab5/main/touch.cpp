@@ -1,8 +1,7 @@
 #include "touch.hpp"
 #include "a164.hpp"
 #include "editor.hpp"
-#include "keyboard.hpp"
-#include "worksheet.hpp"
+#include "input.hpp"
 #include "display_pages.hpp"
 #include "caret_blink.hpp"
 #include "memory_workload.hpp"
@@ -92,6 +91,7 @@ int press_x=0, press_y=0, previous_x=0, previous_y=0;
 enum class Drag { none, vertical, ignored, selection };
 Drag drag=Drag::none;
 Keyboard keys;
+InputRouter router{editor,keys,toolbar};
 bool held=false, wait_release=false;
 unsigned taps=0;
 constexpr uint32_t bg=0x101d27u, ink=0xedf3f1u, dim=0x9fb9beu, accent=0x73e5cfu;
@@ -505,26 +505,10 @@ void touch_status(bool ready) {
            static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
            dock.attached ? "A164" : "touch",unit_name(Session::current().angle()));
 }
-static void dispatch(std::string_view action) {
-    if (action=="Approx" && (layout_unavailable || !editor.can_approximate())) return;
-    const auto previous_panel=toolbar.panel;
-    action=toolbar.route(action);
-    dirty|=previous_panel!=Toolbar::Panel::closed || toolbar.open();
-    if (toolbar.panel==Toolbar::Panel::status && previous_panel!=toolbar.panel) read_voltage();
-    if (action.empty()) return;
-    if (action=="Angle") {
-        auto& session=Session::current();
-        session.set_angle(session.angle()==Session::Angle::radians
-                          ? Session::Angle::degrees : Session::Angle::radians);
-        dirty=true;
-    } else if (dock.attached) {
-        editor.press(std::string(action));
-        worksheet();
-    } else {
-        auto previous=keys.page();
-        if (keys.apply(action,editor)) worksheet();
-        dirty|=keys.page()!=previous;
-    }
+static void apply_update(InputUpdate update) {
+    if (update==InputUpdate::read_status) read_voltage();
+    if (update==InputUpdate::relayout) worksheet();
+    else if (update!=InputUpdate::none) dirty=true;
 }
 static void poll_keyboard() {
     if (!keyboard_bus.ready) return;
@@ -533,7 +517,7 @@ static void poll_keyboard() {
     const uint8_t mods=dock.modifiers;
     dock.poll(now,keyboard_bus,[&](const std::string& key) {
         if (held) wait_release=true;
-        dispatch(key);
+        apply_update(router.dispatch(key,dock.attached,layout_unavailable));
         blink.restart(esp_timer_get_time());
     });
     dirty|=mods!=dock.modifiers;
@@ -567,50 +551,34 @@ static void poll_input() {
         previous_x=press_x=x;
         previous_y=press_y=y;
         drag=Drag::none;
-        if (toolbar.open() || y<view().bar()) {
-            wait_release=true;
-            dispatch(toolbar.hit(view(),x,y));
-            return;
-        }
-    }
-    if (view().paper().contains(press_x,press_y)) {
-        if (layout_unavailable) {
-            if (pressed) {
-                wait_release=true;
-                worksheet(); // Never repeat the calculation on a redraw.
-            }
-            return;
-        }
-        if (down && !pressed) {
-            int dx=x-press_x, dy=y-press_y;
-            if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8) {
-                drag=Drag::vertical;
-                if (std::abs(dx)>std::abs(dy)) {
-                    auto origin=sheet.row_at(press_x,press_y-view().bar()-(retained ? scroll : 0));
-                    drag=origin && origin->selected(editor) ? Drag::selection : Drag::ignored;
-                }
-                if (drag!=Drag::selection && editor.selection) {
-                    editor.press("Escape");
-                    dirty=true;
-                }
-            }
-            if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
-                if (drag==Drag::selection) {
-                    const int shift=view().bar()+(retained ? scroll : 0);
-                    if (auto origin=sheet.row_at(press_x,press_y-shift))
-                        dirty |= origin->select_range(editor,press_x,press_y-shift,x,y-shift);
-                } else if (drag==Drag::vertical) slide(y-previous_y);
-                previous_x=x;
-                previous_y=y;
-            }
-        } else if (released && drag==Drag::none && sheet.tap(editor,press_x,press_y-view().bar()-(retained?scroll:0))) {
-            // Focus changes must not move a scrolled row away from the next tap.
-            if (editor.selection) dirty=true;
-            else worksheet();
-        }
+        const auto response=router.touch_down(view(),x,y,layout_unavailable);
+        wait_release=response.wait_release;
+        apply_update(response.update);
         return;
     }
-    if (pressed) dispatch(keys.hit(view(),x,y));
+    if (layout_unavailable || !view().paper().contains(press_x,press_y)) return;
+    const int shift=view().bar()+(retained ? scroll : 0);
+    if (down) {
+        int dx=x-press_x, dy=y-press_y;
+        if (drag==Drag::none && std::max(std::abs(dx),std::abs(dy))>=8) {
+            drag=Drag::vertical;
+            if (std::abs(dx)>std::abs(dy)) {
+                auto origin=sheet.row_at(press_x,press_y-shift);
+                drag=origin && origin->selected(editor) ? Drag::selection : Drag::ignored;
+            }
+            if (drag!=Drag::selection) apply_update(router.cancel_selection());
+        }
+        if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
+            if (drag==Drag::selection) {
+                if (auto origin=sheet.row_at(press_x,press_y-shift))
+                    dirty |= origin->select_range(editor,press_x,press_y-shift,x,y-shift);
+            } else if (drag==Drag::vertical) slide(y-previous_y);
+            previous_x=x;
+            previous_y=y;
+        }
+    } else if (released && drag==Drag::none) {
+        apply_update(router.tap(sheet,press_x,press_y-shift));
+    }
 }
 void touch_poll() {
     try {

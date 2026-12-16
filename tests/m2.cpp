@@ -1,6 +1,7 @@
 #include "../ui/editor.hpp"
 #include "../core/session.hpp"
 #include "../ui/caret_blink.hpp"
+#include "../ui/input.hpp"
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
 #include "../ports/tab5/main/display_pages.hpp"
@@ -892,6 +893,98 @@ void polynomial_checks() {
     check(!error,error ? error : "shared polynomial and bypass cases");
 }
 
+void input_routing_checks() {
+    using Update=InputUpdate;
+    using Panel=Toolbar::Panel;
+    const Workspace touch{720,1280,false}, wide{1280,720,true};
+    Editor ed;
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter router{ed,keys,bar};
+    auto down=[&](Bounds box,bool unavailable=false) {
+        return router.touch_down(touch,box.x+box.w/2,box.y+box.h/2,unavailable);
+    };
+    const auto enter=touch.key(5,4,keys.columns());
+    const auto approx=touch.approximate_button();
+    const auto empty=down(approx);
+    check(empty.wait_release && empty.update==Update::none &&
+          router.dispatch("Approx",true)==Update::none,"empty Approx consumes the header touch only");
+
+    check(router.dispatch("Catalog",true)==Update::repaint &&
+          router.dispatch("f",true)==Update::repaint && router.dispatch("7",true)==Update::repaint &&
+          bar.panel==Panel::catalog && ed.input.empty(),"catalog keeps focus and swallows digits");
+    check(router.dispatch("Enter",true)==Update::relayout && !bar.open() && !ed.error &&
+          ed.input=="factor()" && ed.cursor==7 && ed.history.empty(),"catalog Enter stops at the argument");
+    router.dispatch("Undo",true);
+    check(down(touch.key(2,0,keys.columns())).update==Update::relayout && ed.input=="7",
+          "touch edit follows physical template undo");
+    check(router.dispatch("Menu",true)==Update::repaint && down(approx).update==Update::repaint &&
+          router.dispatch("Approx",true)==Update::repaint && bar.panel==Panel::math &&
+          ed.input=="7" && ed.history.empty(),"an open menu blocks Approx from either source");
+    const auto dismissal=down(enter);
+    check(dismissal.wait_release && dismissal.update==Update::repaint && !bar.open() &&
+          ed.input=="7" && ed.history.empty(),"dismissing a menu over Enter never submits the draft");
+    check(down(approx,true).update==Update::none && router.dispatch("Approx",true,true)==Update::none,
+          "unavailable layout disables Approx even with a valid draft");
+    const auto retry=down(touch.paper(),true);
+    check(retry.wait_release && retry.update==Update::relayout && ed.input=="7" && ed.history.empty(),
+          "retrying layout consumes the tap without submitting");
+
+    auto& session=openpicalc::Session::current();
+    const auto original=session.angle();
+    const auto status=router.touch_down(wide,wide.width-40,wide.bar()/2);
+    check(status.wait_release && status.update==Update::read_status && bar.panel==Panel::status &&
+          router.dispatch("Down",true)==Update::repaint && router.dispatch("Up",true)==Update::repaint,
+          "only entry into Status requests a voltage reading");
+    check(router.dispatch("Enter",true)==Update::repaint && !bar.open() && session.angle()!=original &&
+          router.touch_down(wide,wide.width-140,wide.bar()/2).update==Update::repaint &&
+          session.angle()==original && ed.input=="7" && ed.history.empty(),
+          "Status Enter toggles the session angle and the landscape header restores it");
+
+    router.dispatch("Clear",true);
+    type(ed,"2*3");
+    check(down(enter).update==Update::relayout && ed.result=="6" && !ed.can_undo(),
+          "touch Enter commits the history fixture");
+    const auto sheet=compose(ed,touch.width,touch.paper_height());
+    const auto& expr=row(sheet,RowKind::expression);
+    auto tap_expression=[&] { return router.tap(sheet,expr.x+2,expr.axis); };
+    router.dispatch("Menu",true);
+    check(tap_expression()==Update::none && !ed.selection && bar.open(),
+          "the worksheet ignores a stale release behind an open menu");
+    router.dispatch("Escape",true);
+    const auto start=router.touch_down(touch,expr.x+2,expr.axis+touch.bar());
+    check(!start.wait_release && start.update==Update::none && !ed.selection &&
+          tap_expression()==Update::repaint && expr.selected(ed) && ed.input.empty(),
+          "a worksheet press waits for release and selection preserves row geometry");
+    check(router.cancel_selection()==Update::repaint && !ed.selection &&
+          router.cancel_selection()==Update::none,"drag cancels the history highlight only once");
+    check(tap_expression()==Update::repaint && down(touch.tab(3)).update==Update::none &&
+          expr.selected(ed) && router.dispatch("Undo",true)==Update::relayout && !ed.selection,
+          "empty Undo preserves selection on the soft keyboard and clears it on A164");
+    check(tap_expression()==Update::repaint && tap_expression()==Update::relayout &&
+          !ed.selection && ed.input=="2*3" && ed.cursor==3 && ed.history.size()==1,
+          "a second tap on the same expression only inserts it");
+    check(down(enter).update==Update::relayout && ed.input.empty() && ed.history.size()==2 &&
+          ed.result=="6","touch Enter evaluates after tap confirmation");
+
+    for (bool physical:{false,true}) {
+        const auto before=ed.history.size();
+        type(ed,"1*");
+        router.dispatch("Up",true);
+        check(down(approx).update==Update::none && router.dispatch("Approx",true)==Update::none &&
+              ed.selection && ed.selection->answer && ed.selection->index==before-1 &&
+              ed.input=="1*" && ed.cursor==2 && ed.history.size()==before,
+              "Approx leaves the selected answer and existing draft intact");
+        auto confirm=[&] { return physical ? router.dispatch("Enter",true) : down(enter).update; };
+        check(confirm()==Update::relayout && !ed.selection && ed.input=="1*6" &&
+              ed.cursor==3 && ed.history.size()==before,
+              physical ? "A164 Enter inserts once" : "soft Enter inserts once");
+        check(confirm()==Update::relayout && ed.input.empty() && ed.history.size()==before+1 &&
+              ed.result=="6" && ed.history.back().input=="1*6",
+              physical ? "next A164 Enter evaluates" : "next soft Enter evaluates");
+    }
+}
+
 void keyboard_dock_checks() {
     const Workspace touch{720,1280,false}, wide{1280,720,true};
     Toolbar bar;
@@ -903,11 +996,20 @@ void keyboard_dock_checks() {
           "status rows and dismissal never dispatch underlying keys");
     bar.route(bar.hit(wide,34,25)); bar.route("Down"); bar.route("Enter");
     check(bar.route("Enter")=="diff" && !bar.open(),"wide math menu selects Calculus by arrow and Enter");
-    bar.route("Menu"); bar.route("Enter");
-    Editor ed;
+    Editor portrait;
     Keyboard soft;
-    soft.apply(bar.route("Enter"),ed);
-    check(ed.input=="factor()" && ed.cursor==7 && ed.history.empty(),"Algebra inserts a template, without solving");
+    InputRouter finger{portrait,soft,bar};
+    auto press=[&](Bounds b) { finger.touch_down(touch,b.x+b.w/2,b.y+b.h/2); };
+    press(touch.key(0,0,soft.columns())); // Menu > Algebra > Factor
+    press(bar.row_bounds(touch,0));
+    press(bar.row_bounds(touch,0));
+    check(!bar.open() && portrait.input=="factor()" && portrait.cursor==7 && portrait.history.empty(),
+          "touch Algebra inserts a template, without solving");
+    auto key=[&](int r,int c) { press(touch.key(r,c,soft.columns())); };
+    key(1,0); key(0,3); key(4,1); key(0,4); key(4,3); key(4,0); // x Power 2 Next - 1
+    check(portrait.input=="factor(x^(2)-1)" && portrait.history.empty(),"touch factor draft before Enter");
+    key(5,4);
+    check(portrait.history.size()==1 && portrait.result=="(x-1)*(x+1)","touch Enter evaluates factor once");
     for (auto tab:{"123 + -","ABC","Functions"}) {
         soft.select(tab);
         bool ok=true;
@@ -941,28 +1043,36 @@ void keyboard_dock_checks() {
         bool normal() { ++writes; mode=0; return true; }
     } bus;
     openpicalc::tab5::A164 device;
+    Editor ed;
+    InputRouter router{ed,soft,bar};
     auto tick=[&](int64_t us) {
-        device.poll(us,bus,[&](const std::string& action){ ed.press(action); });
+        device.poll(us,bus,[&](const std::string& action){ router.dispatch(action,device.attached); });
     };
     tick(0); bus.addr=0x6d; bus.version=0xff; tick(200000);
     bus.version=1; bus.mode=7; tick(400000);
     bus.mode=1; tick(600000); tick(679999);
     check(!device.attached && !bus.writes,"wrong identity, invalid mode or a single hit leaves touch available");
-    bus.events={0xc3,0x43,0x96,0x82,0xa0,0x8b,0x81,0x9a,0xbd};
+    bus.events={0xc0,0xb9,0x40,0xb5,0xbd,0x3d}; // Ctrl+K, release Ctrl, F, Enter, release Enter
     tick(680000);
-    check(device.attached && bus.writes==1 && bus.events.size()==9,
+    check(device.attached && bus.writes==1 && bus.events.size()==6,
           "confirm and read back Normal before draining first physical key");
     tick(690000);
+    check(!bar.open() && ed.input=="factor()" && ed.cursor==7 && ed.history.empty(),
+          "A164 Ctrl+K F Enter only inserts the factor template");
+    bus.events={0xc3,0x43,0x96,0x82,0xa0,0x8b,0x81,0x9a,0xbd};
+    tick(700000);
     check(ed.input=="factor(x^(2)-1)" && ed.history.empty() && bus.events.size()==1,
           "queue drains at most eight events per poll and ignores release");
-    tick(700000);
-    check(ed.history.size()==1 && ed.result=="(x-1)*(x+1)",
-          "physical Enter evaluates factor template in the same Giac session");
-    bus.events={0x89,0xb0,0x98,0x30,0x85,0x8d,0xad,0xff};
     tick(710000);
+    check(ed.history.size()==1 && portrait.history.size()==1 &&
+          ed.history.back().input==portrait.history.back().input &&
+          ed.result==portrait.result && ed.result=="(x-1)*(x+1)",
+          "A164 Enter evaluates the same expression as touch");
+    bus.events={0x89,0xb0,0x98,0x30,0x85,0x8d,0xad,0xff};
+    tick(720000);
     check(ed.input=="9" && ed.fraction_bars.empty(),"Sym+* enters slash and two deletes leave 9");
     bus.events={0xc0,0xc2,0x40,0xc0,0xa6,0x40};
-    tick(720000);
+    tick(730000);
     check(ed.input=="9" && ed.cursor==1 && !ed.can_redo(),"physical undo/redo retains the single digit");
     for (int i=1;i<100;++i) ed.history.push_back({"1234","1234"});
     ed.select_history(0,true);
@@ -978,7 +1088,32 @@ void keyboard_dock_checks() {
               "navigation scrolls the newest selected input into view");
         ed.select_history(0,true);
     }
+
+    // Scratchpad, keyboard only. Type 1/3+1/6, approximate once, then recall the original.
+    ed=Editor{};
+    bus.events={0x81,0xb0,0x98,0x30,0x83,0x8c,0x81,0xb0,0x98,0x30,0x86};
+    tick(740000); tick(750000);
+    check(ed.input=="1/3+1/6" && ed.cursor==7 && ed.fraction_bars.empty(),
+          "A164 ordinary division stays inline before submission");
+    bus.events={0xc0,0xbd,0x3d,0x40}; // Ctrl+Enter, release both
+    tick(760000);
+    check(ed.history.size()==1 && ed.history.back().approximate && ed.result=="0.5",
+          "A164 Ctrl+Enter approximates once");
+    bus.events={0xbb,0x3b,0xbb,0x3b}; // Up to answer, Up to original
+    tick(770000);
+    check(ed.selection && !ed.selection->answer && ed.selection->index==0 && ed.input.empty(),
+          "A164 arrows select the original instead of the decimal answer");
+    bus.events={0xbd,0x3d};
+    tick(780000);
+    check(!ed.selection && ed.input=="(1)/(3)+(1)/(6)" && ed.fraction_bars.size()==2 &&
+          ed.cursor==int(ed.input.size()) && ed.history.size()==1,
+          "A164 Enter recalls both fractions without a new result");
+    bus.events={0xbd,0x3d};
+    tick(790000);
+    check(ed.history.size()==2 && !ed.history.back().approximate && ed.result=="1/2",
+          "A164 next Enter evaluates the original exactly");
 }
+
 void approximation_checks() {
     using openpicalc::Session;
     auto& cas=Session::current();
@@ -1175,6 +1310,7 @@ void catalog_checks() {
 int main() {
     catalog_checks();
     approximation_checks();
+    input_routing_checks();
     keyboard_dock_checks();
     polynomial_checks();
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
