@@ -223,6 +223,17 @@ void Editor::remember_edit() {
     redo_steps.clear();
 }
 
+// Undo and redo must not resume an older answer after deletion or a failed save.
+void Editor::invalidate_last_answer() noexcept {
+    latest_large=false;
+    for (auto* stack:{&undo_steps,&redo_steps}) {
+        for (auto& step:*stack) {
+            step.resume_answer=false;
+            step.latest_large=false;
+        }
+    }
+}
+
 void Editor::reset_draft() {
     selection.reset();
     undo_steps.clear();
@@ -350,15 +361,8 @@ bool Editor::history_key(const std::string& key) {
     }
     if (key!="Del") return false;
     if (selected.index+1==history.size()) {
-        // Undo of a draft must never revive a deleted answer or use its predecessor.
-        latest_large=false;
+        invalidate_last_answer();
         if (!error) result.clear();
-        for (auto* stack:{&undo_steps,&redo_steps}) {
-            for (auto& step:*stack) {
-                step.resume_answer=false;
-                step.latest_large=false;
-            }
-        }
     }
     history.erase(history.begin()+selected.index);
     return true;
@@ -404,8 +408,16 @@ void Editor::press(const std::string& key) {
                 approximate ? Session::Evaluation::approximate : Session::Evaluation::standard,
                 Session::Syntax::calculator);
             if (value.ok) {
-                item.answer=value.text;
-                history.push_back(std::move(item));
+                try {
+                    item.answer=value.text;
+                    history.push_back(std::move(item));
+                } catch (const std::bad_alloc&) {
+                    // Giac may have changed variables and history. Never replay the submission.
+                    invalidate_last_answer();
+                    result=unsaved_notice;
+                    error=true;
+                    return;
+                }
                 if (history.size() > history_limit) history.pop_front();
                 reset_draft();
                 latest_large = true;
@@ -413,8 +425,6 @@ void Editor::press(const std::string& key) {
             result=std::move(value.text);
             error=!value.ok;
         } catch (const std::bad_alloc&) {
-            // Preparing a template and saving the answer can also allocate.
-            // The draft is reset only after the complete worksheet row exists.
             result=Result::no_memory().text;
             error=true;
         }

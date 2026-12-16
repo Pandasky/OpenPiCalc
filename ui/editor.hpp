@@ -40,6 +40,8 @@ struct HistorySelection {
 struct Editor {
     static constexpr int limit = 128;
     static constexpr size_t history_limit = 100;
+    static constexpr char unsaved_notice[] = "Done, not saved";
+    static_assert(sizeof(unsaved_notice)-1<=15, "Keep the recovery message in inline string storage");
     std::deque<Calculation,StorageAllocator<Calculation>> history;
     std::optional<HistorySelection> selection;
     void select_history(size_t index, bool answer);
@@ -71,6 +73,7 @@ private:
     std::vector<SavedDraft> undo_steps, redo_steps;
     SavedDraft snapshot() const;
     void remember_edit();
+    void invalidate_last_answer() noexcept;
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);
     void insert_text(const std::string& text,int back,const std::vector<int>& bars,size_t history_prefix=0);

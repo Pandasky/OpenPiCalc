@@ -27,7 +27,7 @@ struct alignas(std::max_align_t) Header { std::size_t bytes; };
 std::size_t live=0;
 // Deny one real C++ allocation at a selected stage of the host-only test.
 const giac::vecteur *inputs=nullptr, *outputs=nullptr;
-enum class Fail { none, next, evaluating, printing };
+enum class Fail { none, next, evaluating, printing, saving };
 Fail failure=Fail::none;
 }
 
@@ -56,6 +56,20 @@ void operator delete[](void* p) noexcept { ::operator delete(p); }
 void operator delete(void* p,std::size_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p,std::size_t) noexcept { ::operator delete(p); }
 
+#ifdef OPENPICALC_OOM_TEST
+namespace openpicalc::ui {
+void* allocate_storage(std::size_t bytes) {
+    // Draft layout also uses this allocator, before Giac records the pair.
+    if (failure==Fail::saving && inputs->size()==1 && outputs->size()==1) {
+        failure=Fail::next; // Reporting the failed save must not need another allocation.
+        throw std::bad_alloc();
+    }
+    return ::operator new(bytes);
+}
+void free_storage(void* ptr) noexcept { ::operator delete(ptr); }
+}
+#endif
+
 namespace {
 void require(bool ok,const char* msg) {
     if (!ok) {
@@ -70,6 +84,68 @@ void check_value(const char* expression,const char* expected) {
         std::fprintf(stderr,"%s -> %s (expected %s)\n",expression,value.text.c_str(),expected);
     require(value.ok && value.text==expected,"session state");
 }
+
+#ifdef OPENPICALC_OOM_TEST
+void check_save_failure(const giac::context* ctx,const char* seed,const std::string& exact,
+                        const char* approximate=nullptr) {
+    using namespace openpicalc::ui;
+    const std::string answer=approximate ? approximate : exact;
+    // A long answer allocates on copy. Inline answers reach deque growth first.
+    const bool copy=answer.size()>Calculation::Text{}.capacity();
+    Editor draft;
+    for (auto key:{"16+1","Enter"}) draft.press(key);
+    std::size_t rows=1;
+    for (;rows<=Editor::history_limit;++rows) {
+        require(openpicalc::Session::current().evaluate(seed).ok,"seed assignment");
+        giac::history_in(ctx).clear();
+        giac::history_out(ctx).clear();
+        for (auto key:{"v:=v+","1","Left"}) draft.press(key);
+        // Fill the sheet before rejecting a copy. For inline answers wait for deque growth.
+        const bool inject=!copy || rows==Editor::history_limit;
+        if (inject) failure=Fail::saving;
+        draft.press(approximate ? "Approx" : "Enter");
+        if (inject) {
+            const auto state=std::exchange(failure,Fail::none);
+            if (state==Fail::next) break;
+            require(state==Fail::saving,"save failure notice attempted another allocation");
+        }
+        require(!draft.error && draft.history.size()==rows+1,"fill worksheet before save failure");
+    }
+    require(rows<=Editor::history_limit,"worksheet allocation failure was not reached");
+    require(draft.error && draft.result=="Done, not saved" &&
+            draft.input=="v:=v+1" && draft.cursor==5 && draft.can_undo(),
+            "save failure must distinguish completed evaluation and keep the draft");
+    require(draft.history.size()==rows && draft.history.front().input=="16+1" &&
+            draft.history.front().answer=="17" &&
+            std::all_of(draft.history.begin()+1,draft.history.end(),[&](const Calculation& row) {
+                return row.input=="v:=v+1" && row.answer==answer.c_str() &&
+                       row.approximate==(approximate!=nullptr);
+            }),"save failure changed previous worksheet rows");
+    for (int width:{720,1280}) {
+        auto view=compose(draft,width,width==720 ? 592 : 664);
+        require(!view.lines.empty() && view.lines.front().kind==RowKind::message,
+                "visible save failure after reflow");
+    }
+    require(inputs->size()==1 && outputs->size()==1,"one Giac pair after save failure and reflow");
+    check_value("ans()",answer.c_str());
+    draft.press("Undo");
+    require(draft.input=="v:=v+" && draft.cursor==5,"undo after save failure");
+    draft.press("Undo");
+    require(draft.input.empty() && draft.cursor==0 && draft.result.empty() && !draft.latest_large,
+            "undo must not resume the previous answer after a failed save");
+    draft.press("Redo");
+    draft.press("Redo");
+    require(draft.input=="v:=v+1" && draft.cursor==5,"redo after save failure");
+    for (auto key:{"Clear","v","Enter"}) draft.press(key);
+    require(!draft.error && draft.input.empty() && draft.result==exact &&
+            draft.history.size()==std::min(rows+1,Editor::history_limit) &&
+            draft.history.front().input==(rows==Editor::history_limit ? "v:=v+1" : "16+1") &&
+            draft.history.back().input=="v",
+            "assignment ran once and next worksheet submission succeeded");
+    std::printf("PASS %s failure after %s, retained draft, rows and one assignment\n",
+                copy ? "answer copy" : "history append",approximate ? "Approx" : "Enter");
+}
+#endif
 }
 
 int main(int argc,char** argv) {
@@ -183,6 +259,11 @@ int main(int argc,char** argv) {
         require(live<=start+512,"unbounded C++ allocations in scanner recovery");
         check_value("ans()","1/2");
         std::puts("PASS 256 repeated scanner failures followed by ans()");
+#ifdef OPENPICALC_OOM_TEST
+        check_save_failure(ctx,"v:=10^80","1"+std::string(79,'0')+"1");
+        check_save_failure(ctx,"v:=0","1");
+        check_save_failure(ctx,"v:=1/2","3/2","1.5");
+#endif
         return 0;
     }
     // Both definitions will be older than the retained window.

@@ -197,7 +197,10 @@ bool paint_worksheet(PageState& page,bool show_caret) {
     else for (const auto& r:page.ink_bounds) screen.fillRect(r.x,r.y,r.w,r.h,bg);
     page.ink_bounds.clear();
     if (layout_unavailable) {
-        label(screen,"Out of memory",24,top+30,3,0xffaa88u);
+        // Keep the save warning even if laying out the draft also failed.
+        const char* warning=editor.error && editor.result==Editor::unsaved_notice
+                            ? Editor::unsaved_notice : "Out of memory";
+        label(screen,warning,24,top+30,3,0xffaa88u);
         label(screen,"Tap here to redraw",24,top+78,3,ink);
         screen.clearClipRect();
         return false;
@@ -230,8 +233,15 @@ bool paint_worksheet(PageState& page,bool show_caret) {
                 screen.fillRoundRect(line.x+field->x-2,axis+field->axis-field->above-1,
                                      field->width+4,field->above+field->below+2,3,0x25453fu);
         }
-        if (line.math.plain_size) draw_plain(line,axis,color);
-        else if (line.kind!=RowKind::draft || !editor.input.empty())
+        if (line.math.plain_size) {
+            draw_plain(line,axis,color);
+            if (line.kind==RowKind::message) {
+                // The message is drawn first. A tall draft can scroll down to show its caret.
+                const int remaining=line.top+shift-top;
+                if (remaining<=0) break;
+                screen.setClipRect(0,top,w,remaining);
+            }
+        } else if (line.kind!=RowKind::draft || !editor.input.empty())
             draw_layout(line.math,line.x,axis,color);
         if (line.kind==RowKind::draft && !editor.selection) {
             auto caret=line.math.caret(editor.cursor);

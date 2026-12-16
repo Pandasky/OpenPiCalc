@@ -26,8 +26,10 @@ if args.oom_test:
     subprocess.run([zig, "cc", *target, "-Os", "-g0", "-iquote", root / "build/p4-probe/src",
                     "-c", "tests/oom_bf.c", "-o", probe], cwd=root, env=env, check=True)
     objects.append(probe)
-    flags.append("-DOPENPICALC_OOM_TEST")
-executable = root / "build" / ("session-history.exe" if history_test else "m2-test.exe")
+    flags.extend(["-DOPENPICALC_OOM_TEST", "-DOPENPICALC_UI_STORAGE"])
+    executable = root / "build/oom-test.exe"
+else:
+    executable = root / "build" / ("session-history.exe" if history_test else "m2-test.exe")
 subprocess.run([zig, "c++", *target, *flags,
                 "-std=c++17", "-fno-strict-aliasing", "-isystem", root / "build/p4-probe/src",
                 "-Os", "-g0", "-Wl,--gc-sections", source, "ui/editor.cpp",
