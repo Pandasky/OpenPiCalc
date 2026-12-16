@@ -15,6 +15,9 @@ inline bool uses_math_characters(std::string_view text) {
     return text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-*/^()=,")==text.npos;
 }
 
+// Submission and layout must agree on whether a sign belongs to a number.
+size_t math_token_end(std::string_view text,size_t start);
+
 struct FractionSpan { int begin,bar,end; };
 std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector<int>& bars);
 std::string_view function_before(std::string_view text,int open);
@@ -112,7 +115,8 @@ struct Layout {
 };
 
 // Convert the history typesetter's fractions into editable Frac fields.
-void restore_fractions(std::string& text,std::vector<int>& bars);
+// Returns false if a partial selection cuts through a division.
+bool restore_fractions(std::string& text,std::vector<int>& bars);
 void include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end);
 

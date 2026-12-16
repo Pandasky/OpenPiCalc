@@ -613,6 +613,33 @@ void function_field_checks() {
 }
 
 void missing_field_checks() {
+    for (const auto* submit:{"Enter","Approx"}) {
+        Editor log;
+        Toolbar bar;
+        Keyboard keys;
+        InputRouter route{log,keys,bar};
+        auto key=[&](const char* action) { route.dispatch(action,true); };
+        key("logBase"); key(submit);
+        check(log.error && log.result=="Fill the base or press Next" && log.input=="log(,)" &&
+              log.cursor==5 && log.draft_layout().caret(log.cursor).y>0 && log.history.empty(),
+              "empty log focuses the base first without submitting");
+        key("Undo");
+        check(log.input.empty() && log.can_redo(),"empty log warning adds no undo step");
+        key("Redo"); key("2"); key("Enter");
+        check(log.error && log.result=="Fill the value" && log.cursor==4 && log.history.empty(),
+              "log with a filled base focuses only the missing value");
+        key("8"); key("Enter");
+        check(!log.error && log.history.size()==1 && log.result=="3",
+              "correcting both log fields submits once");
+    }
+    Editor nested;
+    for (const auto* key:{"Frac","logBase","Enter"}) nested.press(key);
+    check(nested.cursor==6 && nested.result=="Fill the base or press Next",
+          "empty log in a numerator keeps base-first order");
+    nested.press("Next"); nested.press("1"); nested.press("Enter");
+    check(nested.input=="(log(1,10))/()" && nested.result=="Fill the denominator",
+          "skipping the empty base keeps the default and focuses the remaining field");
+
     Editor ed;
     ed.press("7"); ed.press("Enter"); ed.press("diff"); ed.press("Next"); ed.press("Enter");
     check(ed.error && ed.result=="Fill the expression" && ed.cursor==5 &&
@@ -754,6 +781,59 @@ void draft_space_checks() {
           "oldest history entry remains reachable with the larger draft");
     check(nested.tap(ed,draft.x+caret.x,draft.axis+caret.y) &&
           ed.cursor==caret.offset,"touch editing follows enlarged draft coordinates");
+}
+
+void recall_integrity_checks() {
+    Editor ed;
+    type(ed,"x1e:=5"); ed.press("Enter");
+    check(!ed.error && ed.result=="5","bind a name ending in a digit and e");
+    for (const auto& term:{std::pair{"x1e-2/3+4","25/3"},std::pair{"x1e+2/3","17/3"}}) {
+        type(ed,term.first); ed.press("Enter");
+        check(!ed.error && ed.result==term.second,"identifier sign before recall");
+        const auto sheet=compose(ed,720,592);
+        const auto& expr=row(sheet,RowKind::expression,ed.history.size()-1);
+        check(expr.math.caret(0).y==0 && expr.math.caret(4).y<0,
+              "an identifier ending in e stays outside the numerator");
+        const auto before=ed.history.size();
+        sheet.tap(ed,expr.x,expr.axis);
+        sheet.tap(ed,expr.x,expr.axis);
+        check(ed.history.size()==before && ed.fraction_bars==std::vector<int>{7} &&
+              ed.cursor==int(ed.input.size()),"recall groups only the numeric fraction");
+        ed.press("Enter");
+        check(!ed.error && ed.result==term.second,"identifier sign survives original recall");
+    }
+    ed.select_history(1,false);
+    ed.press("Shift+Left"); ed.press("Shift+Left"); ed.press("Enter");
+    check(ed.input=="x1e-(2)/(3)" && ed.history.size()==5,"partial recall preserves subtraction");
+    ed.press("Enter");
+    check(ed.result=="13/3","recalled subexpression has the same precedence");
+    type(ed,"purge(x1e)"); ed.press("Enter");
+    check(!ed.error,"remove temporary identifier");
+    for (const auto* prefix:{"1e-3","2E+2","2.5e-2","x1e-2","a2E+4","x_1e-3","12.5E+2"}) {
+        const std::string text=std::string(prefix)+"/4";
+        const bool numeric=text[0]>='0' && text[0]<='9';
+        const auto view=layout(text);
+        check((view.caret(0).y<0)==numeric,"distinguish exponent sign from binary sign");
+    }
+
+    for (bool answer:{false,true}) for (bool left:{false,true}) {
+        Editor partial;
+        type(partial,"2/3"); partial.press("Enter");
+        partial.press("Frac"); partial.press("7"); partial.press("Next");
+        partial.press("Up");
+        if (!answer) partial.press("Up");
+        partial.press(left ? "Shift+Left" : "Shift+Right");
+        partial.press("Enter");
+        check(partial.error && partial.result=="Select a complete expression" &&
+              partial.input=="(7)/()" && partial.cursor==5 &&
+              partial.fraction_bars==std::vector<int>{3} && partial.history.size()==1,
+              "incomplete selected division cannot corrupt an existing draft");
+        partial.press("Undo");
+        check(partial.input=="()/()" && !partial.error,"a rejected selection creates no undo step");
+        partial.press("Redo"); partial.press("Up"); partial.press("Enter"); partial.press("Enter");
+        check(!partial.error && partial.history.size()==2 && partial.result=="21/2",
+              "a complete fraction can be inserted after rejection and undo");
+    }
 }
 
 void history_selection_checks() {
@@ -1317,6 +1397,7 @@ int main() {
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
     check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
     history_selection_checks();
+    recall_integrity_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
     check(!openpicalc::diagnostics::check_fraction_undo(),"shared device check restores the denominator and computes 4/115");
     Editor direct_expand;

@@ -103,11 +103,14 @@ struct Typesetter {
             if (c=='(') ++depth;
             else if (c==')') depth=std::max(0,depth-1);
             else if (depth==0) {
+                if (std::isalnum(static_cast<unsigned char>(c)) || c=='_') {
+                    // Skip the complete token: 1e-2 has a signed exponent, x1e-2 has a minus.
+                    i=int(math_token_end(s.substr(0,b),i))-1;
+                    continue;
+                }
                 if (c=='=') relation=i;
-                bool scientific=i>=a+2 && (s[i-1]=='e' || s[i-1]=='E') &&
-                    (std::isdigit(static_cast<unsigned char>(s[i-2])) || s[i-2]=='.');
-                if (c==',' || ((c=='+' || c=='-') && i>a && !scientific &&
-                    std::string("+-*/^,(").find(s[i-1])==std::string::npos)) low=i;
+                if (c==',' || ((c=='+' || c=='-') && i>a &&
+                    std::string_view("+-*/^,(").find(s[i-1])==std::string_view::npos)) low=i;
                 if (c=='*' || c=='/') product=i;
                 if (c=='^' && exponent<0) exponent=i;
             }
@@ -329,10 +332,10 @@ void include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
     }
 }
 
-void restore_fractions(std::string& text,std::vector<int>& bars) {
-    if (text.find('/')==std::string::npos) return;
+bool restore_fractions(std::string& text,std::vector<int>& bars) {
+    if (text.find('/')==std::string::npos) return true;
     // Other Giac syntax (strings, lists, assignments, etc.) must round trip verbatim.
-    if (!uses_math_characters(text)) return;
+    if (!uses_math_characters(text)) return true;
     Typesetter t{text,false,&bars,true};
     t.parse(0,int(text.size()),32);
     std::vector<int> opens(text.size()+1), closes(text.size()+1);
@@ -342,6 +345,8 @@ void restore_fractions(std::string& text,std::vector<int>& bars) {
         fraction[t.boxes[box.children.front()].b]=true;
         for (int id:box.children) {
             const auto& part=t.boxes[id];
+            // "2/" or "/3" would emit a closing and opening delimiter at the same offset.
+            if (part.a==part.b) return false;
             if (part.kind!=group) { ++opens[part.a]; ++closes[part.b]; }
         }
     }
@@ -356,6 +361,7 @@ void restore_fractions(std::string& text,std::vector<int>& bars) {
         }
     }
     text.swap(draft);
+    return true;
 }
 Layout layout(std::string_view text,bool result,int font_px,const std::vector<int>* fraction_bars,
               bool stack_linear,int max_width) {

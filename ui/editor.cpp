@@ -154,34 +154,44 @@ std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector
     return spans;
 }
 
+static bool name_start(char c) {
+    return std::isalpha(static_cast<unsigned char>(c)) || c=='_';
+}
+
+size_t math_token_end(std::string_view text,size_t start) {
+    auto digit=[&](size_t i) { return i<text.size() && text[i]>='0' && text[i]<='9'; };
+    if (start>=text.size()) return text.size();
+    size_t i=start;
+    if (name_start(text[i])) {
+        do { ++i; } while (i<text.size() && (name_start(text[i]) || digit(i)));
+        return i;
+    }
+    if (!digit(i)) return i+1;
+    while (digit(i)) ++i;
+    if (i<text.size() && text[i]=='.') {
+        ++i;
+        while (digit(i)) ++i;
+    }
+    if (i<text.size() && (text[i]=='e' || text[i]=='E')) {
+        size_t exponent=i+1;
+        if (exponent<text.size() && (text[exponent]=='+' || text[exponent]=='-')) ++exponent;
+        if (digit(exponent)) {
+            i=exponent;
+            while (digit(i)) ++i;
+        }
+    }
+    return i;
+}
+
 // Expand numeric coefficients only on submission. Preserve names (x2y),
 // scientific notation and offsets of structured fractions in the saved copy.
 static Calculation submitted_expression(const std::string& input,const std::vector<int>& bars) {
     Calculation item{input,{},bars};
-    auto digit=[](char c) { return c>='0' && c<='9'; };
-    auto letter=[](char c) { return std::isalpha(static_cast<unsigned char>(c)) || c=='_'; };
     size_t i=0;
     while (i<input.size()) {
-        if (letter(input[i])) {
-            do { ++i; } while (i<input.size() && (letter(input[i]) || digit(input[i])));
-            continue;
-        }
-        if (!digit(input[i])) { ++i; continue; }
-        size_t start=i;
-        while (digit(input[i])) ++i;
-        if (input[i]=='.') {
-            ++i;
-            while (digit(input[i])) ++i;
-        }
-        if (input[i]=='e' || input[i]=='E') {
-            size_t exponent=i+1;
-            if (input[exponent]=='+' || input[exponent]=='-') ++exponent;
-            if (digit(input[exponent])) {
-                i=exponent;
-                while (digit(input[i])) ++i;
-            }
-        }
-        if (!letter(input[i])) continue;
+        const size_t start=i;
+        i=math_token_end(input,start);
+        if (input[start]<'0' || input[start]>'9' || i==input.size() || !name_start(input[i])) continue;
         if (i==start+1 && input[start]=='0' && (input[i]=='x' || input[i]=='b') &&
             i+1<input.size() && std::isxdigit(static_cast<unsigned char>(input[i+1]))) continue;
         int pos=int(i+item.input.size()-input.size());
@@ -305,7 +315,11 @@ void Editor::insert_selection(const HistorySelection& selected) {
         for (int bar:item.fraction_bars)
             if (bar>=begin && bar<end) bars.push_back(bar-begin);
     }
-    if (copy.size()<=limit) restore_fractions(copy,bars);
+    if (!restore_fractions(copy,bars)) {
+        result="Select a complete expression";
+        error=true;
+        return;
+    }
     if (!input.empty() && !(empty_function_argument(input,cursor) && single_math_argument(copy))) {
         auto wrapped=operand(copy);
         if (wrapped!=copy) for (int& bar:bars) ++bar;
@@ -319,6 +333,9 @@ static const char* focus_missing_field(Editor& editor) {
     const char* message=blank==std::string::npos ? nullptr : "Fill the empty slot";
     for (const auto& field:editor.draft_layout().fields) {
         if (field.begin==field.end && field.begin<=first) {
+            // In log(value,base) the base precedes the value on screen. If both are
+            // empty, keep the preceding field selected despite its larger text offset.
+            if (field.before>field.begin && field.before==first) continue;
             first=field.begin;
             message=field.missing;
         }

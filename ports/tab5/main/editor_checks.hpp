@@ -172,16 +172,21 @@ inline const char* check_catalog() {
     tap(menu.row_bounds(portrait,4));
     if (ed.input!="log(,)" || ed.cursor!=5 || keys.page()!=Keyboard::Page::numbers ||
         !ed.history.empty() || menu.open()) return "base slot";
-    ed.press("2"); ed.press("Next");
-    if (ed.cursor!=4) return "value slot";
-    ed.press("8");
+    auto number_key=[&](int row,int col) { tap(portrait.key(row,col,keys.columns())); };
+    number_key(5,4); // Enter before either field is filled.
+    if (!ed.error || ed.result!="Fill the base or press Next" || ed.cursor!=5 ||
+        ed.input!="log(,)" || !ed.history.empty()) return "empty base focus";
+    number_key(4,1); // 2
+    number_key(0,4); // Next
+    if (ed.error || ed.cursor!=4) return "value slot";
+    number_key(2,1); // 8
     if (ed.input!="log(8,2)" || ed.cursor!=5) return "template order";
     auto formula=ed.draft_layout();
     const auto sub=formula.caret(7), value=formula.caret(5);
     if (sub.x>=value.x || sub.y<=value.y || formula.hit(sub.x,sub.y)!=7 ||
         formula.hit(value.x,value.y)!=5) return "log hit";
-    ed.press("Enter");
-    if (ed.error || ed.result!="3") return "log base 2";
+    number_key(5,4);
+    if (ed.error || ed.result!="3" || ed.history.size()!=1) return "log base 2";
     ed.recall(0,false);
     if (ed.input!="log(8,2)" || ed.draft_layout().fields.size()!=2) return "log recall";
     ed.press("Clear");
