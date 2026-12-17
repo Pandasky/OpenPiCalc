@@ -4,6 +4,7 @@
 #include "input.hpp"
 #include "display_pages.hpp"
 #include "response_probe.hpp"
+#include "touch_sampler.hpp"
 #include "caret_blink.hpp"
 #include "memory_workload.hpp"
 #include "memory_checks.hpp"
@@ -96,6 +97,15 @@ Keyboard keys;
 InputRouter router{editor,keys,toolbar};
 bool held=false, wait_release=false;
 unsigned taps=0;
+openpicalc::tab5::TouchSampler sampler;
+void stop_sampling() {
+    if (!sampler.active()) return;
+    sampler.stop();
+    // A contact spanning the reader handoff must not be dispatched twice.
+    held=false;
+    wait_release=true;
+    drag=Drag::none;
+}
 constexpr uint32_t bg=0x101d27u, ink=0xedf3f1u, dim=0x9fb9beu, accent=0x73e5cfu;
 
 void label(lgfx::LGFXBase& target,const char* text,int x,int y,float size,uint32_t color) {
@@ -507,7 +517,7 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s history_setup=1 timing=1\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s sampling=1 history_setup=1 timing=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
@@ -516,7 +526,10 @@ void touch_status(bool ready) {
            dock.attached ? "A164" : "touch",unit_name(Session::current().angle()));
 }
 static void apply_update(InputUpdate update) {
-    if (update==InputUpdate::read_status) read_voltage();
+    if (update==InputUpdate::read_status) {
+        stop_sampling(); // Voltage and the touch controller share I2C1.
+        read_voltage();
+    }
     if (update==InputUpdate::relayout) worksheet();
     else if (update!=InputUpdate::none) dirty=true;
 }
@@ -576,6 +589,7 @@ static void poll_keyboard() {
     });
     dirty|=mods!=dock.modifiers;
     if (attached==dock.attached) return;
+    stop_sampling();
     if (probe.active) probe={};
 
     // Keep the DMA retirement schedule. Only invalidate the contents of each page.
@@ -595,7 +609,18 @@ static void poll_keyboard() {
 static void poll_input() {
     int x=0,y=0;
     if (probe.active) probe.scan(esp_timer_get_time());
-    bool down=screen.getTouch(&x,&y)>0;
+    bool down;
+    if (sampler.active()) {
+        lgfx::touch_point_t point{};
+        down=sampler.take(point).down;
+        if (down) {
+            screen.convertRawXY(&point,1);
+            x=point.x;
+            y=point.y;
+        }
+    } else {
+        down=screen.getTouch(&x,&y)>0;
+    }
     if (timing_index>=0) {
         if (down) { probe={}; end_trial(); return; }
         if (probe.waiting()) {
@@ -648,6 +673,7 @@ static void poll_input() {
 }
 void touch_poll() {
     try {
+        if (sampler.expired()) stop_sampling();
         if (recovery.pending()) recovery.refresh(epoch());
         if (timing_index<0) poll_keyboard();
         bool was_held=held;
@@ -664,6 +690,7 @@ void touch_poll() {
             end_trial();
         }
     } catch (const std::bad_alloc&) {
+        stop_sampling();
         probe={};
         end_trial();
         screen.clearClipRect();
@@ -772,6 +799,33 @@ bool measure_ui_stage(const char* name,Operation operation) {
            unsigned(external.minimum_free_bytes));
     return true;
 }
+}
+
+bool touch_sampling() { return sampler.active(); }
+
+void touch_sample(bool ready,const char* command) {
+    const std::string_view cmd=command;
+    if (cmd=="stop") {
+        stop_sampling();
+        puts("SAMPLE off");
+    } else if (cmd=="read") {
+        if (!sampler.active()) { puts("SAMPLE off"); return; }
+        lgfx::touch_point_t ignored{};
+        const auto count=sampler.take(ignored);
+        printf("SAMPLE scans=%u downs=%u ups=%u peak=%u overflow=%u gap_us=%lld down=%d\n",
+               count.scans,count.downs,count.ups,count.peak,count.overflow,
+               static_cast<long long>(count.gap_us),int(count.down));
+    } else if (cmd=="start") {
+        if (!ready) { puts("ERROR sample unavailable"); return; }
+        if (sampler.active() || probe.active || timing_index>=0 || held || wait_release ||
+            dock.attached || toolbar.open() || keys.page()!=Keyboard::Page::numbers ||
+            editor.selection || editor.draft_selection || editor.error ||
+            recovery.missing() || recovery.pending()) {
+            puts("ERROR sample busy");
+            return;
+        }
+        puts(sampler.start(screen.touch()) ? "SAMPLE ready" : "ERROR sample unavailable");
+    } else puts("ERROR sample unknown command");
 }
 
 void touch_timing(bool ready,const char* command) {

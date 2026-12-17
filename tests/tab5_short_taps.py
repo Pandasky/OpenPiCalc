@@ -17,11 +17,40 @@ ANSWER = str(1 << 256).encode()
 STATUS = re.compile(
     rb"M2 720x1280 touch=attached taps=(\d+) page=\[123 \+ -\] input=\[([0-9]*)\] "
     rb"result=\[.*?\] history=(\d+) latest=\w+ pages=3 refresh=(\d+) frames=(\d+) "
-    rb".* keyboard=touch angle=RAD history_setup=1 timing=1"
+    rb".* keyboard=touch angle=RAD (sampling=1 )?history_setup=1 timing=1"
 )
+SAMPLE_FIELDS = ("scans", "downs", "ups", "peak", "overflow", "gap_us", "down")
+SAMPLE = re.compile(b"SAMPLE" + b"".join(b" " + name.encode() + rb"=(\d{1,20})" for name in SAMPLE_FIELDS))
 
 
-def run(dev, seconds=120):
+def sample_counts(reply):
+    if reply == b"SAMPLE off":
+        raise RuntimeError("Sampling expired or stopped before the counters were read")
+    match = SAMPLE.fullmatch(reply)
+    if not match:
+        raise RuntimeError("Invalid sampling reply")
+    counts = dict(zip(SAMPLE_FIELDS, map(int, match.groups())))
+    edges = counts["downs"] + counts["ups"]
+    if (not counts["scans"] or counts["down"] > 1 or
+            counts["peak"] > min(edges, 16) or (edges and not counts["peak"]) or
+            edges + counts["overflow"] > counts["scans"] or
+            (counts["overflow"] and counts["peak"] != 16) or
+            (counts["scans"] > 1 and not counts["gap_us"])):
+        raise RuntimeError("Invalid sampling counters")
+    if counts["down"]:
+        raise RuntimeError("Finger still down after the quiet interval. Release between taps")
+    if not counts["overflow"] and counts["downs"] != counts["ups"]:
+        raise RuntimeError("Inconsistent press and release counters")
+    counts["captured_9_pairs"] = not counts["overflow"] and counts["downs"] == counts["ups"] == 9
+    return counts
+
+
+def stop_sampling(dev):
+    if exchange(dev, ":sample stop")[0] != b"SAMPLE off":
+        raise RuntimeError("Could not confirm sampling stopped")
+
+
+def run(dev, seconds=120, sample=False):
     counters = None
     previous = b""
 
@@ -31,7 +60,9 @@ def run(dev, seconds=120):
         match = STATUS.fullmatch(reply)
         if not match:
             raise RuntimeError("Need portrait numeric keys, radians and a digit-only test draft")
-        taps, draft, history, refresh, frames = match.groups()
+        taps, draft, history, refresh, frames, supported = match.groups()
+        if sample and not supported:
+            raise RuntimeError("Firmware does not advertise sampling=1")
         current = tuple(map(int, (taps, history, refresh, frames)))
         if counters is not None:
             if current[1] != counters[1] or any(a < b for a, b in zip(current, counters)):
@@ -44,9 +75,14 @@ def run(dev, seconds=120):
     base, draft = status()
     if draft:
         raise RuntimeError("Begin with an empty draft")
-    if exchange(dev, ":timing read")[0] != b"TIMING off":
+    timing, _ = exchange(dev, ":timing read")
+    if timing == b"ERROR sample busy":
+        raise RuntimeError("Another sampling session is active")
+    if timing != b"TIMING off":
         raise RuntimeError("Another timing measurement is active")
-    print("READY. Tap 123456789 once, pause one second, then tap 123456789 again. "
+    pause = ("lift your finger, wait at least one second and for the workload to start"
+             if sample else "pause one second")
+    print(f"READY. Tap 123456789 once, {pause}, then tap 123456789 again. "
           "No Enter or corrections.", flush=True)
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -59,6 +95,37 @@ def run(dev, seconds=120):
     else:
         raise RuntimeError("Timed out waiting for control sequence")
 
+    if not sample:
+        return workload(dev, status, first)
+
+    # The first nine presses must have ended before the independent sampler starts.
+    control_end = time.monotonic()
+    time.sleep(0.3)
+    if status() != (first, DIGITS):
+        raise RuntimeError("Second sequence started too early. Pause at least one second")
+    reply, _ = exchange(dev, ":sample start")
+    if reply == b"ERROR sample busy":
+        raise RuntimeError("Sampling busy. Release your finger and check for another active session")
+    if reply != b"SAMPLE ready":
+        raise RuntimeError("Sampling unavailable or start not acknowledged")
+
+    # Only stop a session that this run successfully started.
+    try:
+        if time.monotonic() - control_end >= 1:
+            raise RuntimeError("Sampling started too late. Repeat with the device idle")
+        report = workload(dev, status, first)
+        report.update(sample_counts(exchange(dev, ":sample read")[0]))
+    except BaseException as failure:
+        try:
+            stop_sampling(dev)
+        except (OSError, RuntimeError) as cleanup:
+            raise RuntimeError(f"{failure}. Cleanup also failed: {cleanup}") from failure
+        raise
+    stop_sampling(dev)
+    return report
+
+
+def workload(dev, status, first):
     # A normal serial request works while there is a draft. The firmware's
     # automated timing fixtures require an empty sheet and must not be used here.
     print("CONTROL 9/9. Starting serial workload.", flush=True)
@@ -85,6 +152,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port")
     parser.add_argument("--seconds", type=int, default=120, help="Wait for first nine digits")
+    parser.add_argument("--sample", action="store_true",
+                        help="Also count independent touch transitions during the second sequence")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("Wait time must be positive")
@@ -94,9 +163,13 @@ def main():
     try:
         with dev:
             dev.reset_input_buffer()
-            stats = run(dev, args.seconds)
+            stats = run(dev, args.seconds, args.sample)
     except (OSError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from None
+    if args.sample:
+        print("SAMPLER", *(f"{k}={stats.pop(k)}" for k in (*SAMPLE_FIELDS, "captured_9_pairs")))
+        print("Nine pairs count only presses and releases. They cannot confirm key values "
+              "or rule out a missed press offset by a duplicate. The editor still uses the latest state.")
     print("OBSERVED", *(f"{k}={v}" for k, v in stats.items()))
     print("Confirm the second sequence was attempted before the load ended. "
           "Counters cannot establish when a finger first touched the glass.")

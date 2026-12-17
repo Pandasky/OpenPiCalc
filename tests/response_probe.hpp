@@ -1,6 +1,52 @@
 #pragma once
 
+#include "../ports/tab5/main/contact_probe.hpp"
+
+void contact_probe_checks() {
+    using openpicalc::diagnostics::ContactProbe;
+    ContactProbe reader;
+    auto empty=reader.drain();
+    check(!empty.scans && !empty.gap_us && !empty.down,"sampler starts empty");
+    // Nine 70 ms presses between 300 ms foreground reads. The foreground
+    // would see an idle controller at each of these instants.
+    int foreground_down=0;
+    for (int ms=0;ms<=2700;ms+=10) {
+        reader.scan(int64_t(ms)*1000,ms%300>=60 && ms%300<130);
+        if (ms%300==0) foreground_down+=reader.drain().down;
+    }
+    auto all=reader.drain();
+    check(!foreground_down && all.downs==9 && all.ups==9 && all.scans==271 &&
+          all.peak==2 && all.gap_us==10000 && !all.overflow,
+          "nine sampled pairs survive nine foreground pauses without replay");
+    reader.scan(2823000,true);
+    reader.scan(2833000,true);
+    const auto held=reader.drain();
+    reader.scan(2843000,true);
+    reader.scan(2853000,false);
+    auto released=reader.drain();
+    check(held.down && held.downs==10 && held.ups==9 && !released.down &&
+          released.downs==10 && released.ups==10 && released.gap_us==123000,
+          "holding across reads counts once and retains the longest scan gap");
+
+    reader={};
+    for (int i=0;i<19;++i) reader.scan(10000LL*i,i%2==0);
+    const auto over=reader.drain();
+    check(over.down && over.peak==16 && over.overflow==3 && over.downs==8 && over.ups==8,
+          "bounded sampler reports loss but preserves the latest state");
+    reader.scan(190000,true);
+    reader.scan(200000,false);
+    const auto next=reader.drain();
+    check(!next.down && next.overflow==3 && next.ups==9 && next.downs==8 &&
+          reader.drain().ups==9,"drain frees capacity without repeating edges");
+    reader={};
+    reader.scan(5000000,false);
+    const auto reset=reader.drain();
+    check(reset.scans==1 && !reset.down && !reset.downs && !reset.ups && !reset.overflow &&
+          !reset.peak && !reset.gap_us,"new observation cannot inherit old edges or gaps");
+}
+
 void response_probe_checks() {
+    contact_probe_checks();
     using namespace openpicalc::diagnostics;
     using Source=ResponseProbe::Source;
     ResponseProbe probe;

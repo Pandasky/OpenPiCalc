@@ -24,19 +24,44 @@ READY = [(":ui", status()), (":timing read", b"TIMING off")]
 BASELINE = READY + [(":ui", status("12", tick=2)), (":ui", status(DIGITS, tick=3))]
 
 
+def supported(script):
+    return [(cmd, line.replace(b" history_setup=1", b" sampling=1 history_setup=1"))
+            for cmd, line in script]
+
+
+ARM = supported(BASELINE + [(":ui", status(DIGITS, tick=4))])
+STARTED = ARM + [(":sample start", b"SAMPLE ready")]
+STOP = (":sample stop", b"SAMPLE off")
+COUNTS = b"SAMPLE scans=915 downs=9 ups=9 peak=4 overflow=0 gap_us=10500 down=0"
+
+
+def loaded():
+    script = []
+    for i in range(32):
+        script.extend([(t.EXPR, ANSWER), (":ui", status(DIGITS + "1359"[:i // 5], tick=5 + i))])
+    return supported(script + [(":ui", status(DIGITS + "1359", tick=37))])
+
+
 class ShortTapsTest(unittest.TestCase):
-    def simulate(self, script, seconds=120):
+    def simulate(self, script, seconds=120, sample=False, start_delay=0):
         device = object()
         replies = iter(script)
         now = 0.0
+        self.commands = []
+        self.delays = []
 
         def sleep(delay):
             nonlocal now
+            self.delays.append(delay)
             now += delay
 
         def exchange(dev, command):
             self.assertIs(dev, device)
+            self.commands.append(command)
             expected, reply = next(replies)
+            if command == ":sample start":
+                self.assertIn(0.3, self.delays)
+                sleep(start_delay)
             self.assertEqual(command, expected)
             sleep(0.24 if command == t.EXPR else 0.02)
             return reply, 240000 if command == t.EXPR else 20000
@@ -44,14 +69,17 @@ class ShortTapsTest(unittest.TestCase):
         self.output = io.StringIO()
         with patch.object(t, "exchange", exchange), patch.object(t.time, "sleep", sleep), \
                 patch.object(t.time, "monotonic", lambda: now), redirect_stdout(self.output):
-            report = t.run(device, seconds=seconds)
+            report = t.run(device, seconds=seconds, sample=sample)
         self.assertIsNone(next(replies, None), "Did not finish all 32 pairs and final status")
         return report
 
-    def rejected(self, script, seconds=120):
+    def rejected(self, script, seconds=120, sample=False, start_delay=0):
         with self.assertRaises(RuntimeError) as caught:
-            self.simulate(script, seconds)
+            self.simulate(script, seconds, sample, start_delay)
         self.assertNotIn("PRIVATE", str(caught.exception) + self.output.getvalue())
+        if sample:
+            self.assertEqual(self.commands, [cmd for cmd, _ in script])
+        return str(caught.exception)
 
     def test_second_pass_counts_and_settling(self):
         for entered, taps in [(DIGITS, 9), ("12456789", 8), ("1234456789", 10),
@@ -71,6 +99,53 @@ class ShortTapsTest(unittest.TestCase):
                 self.assertEqual(report["missing_digits"], 9 - len(set(entered)))
                 self.assertEqual(report["extra_digits"], len(entered) - len(set(entered)))
                 self.assertEqual(report["in_order"], list(entered) == sorted(entered))
+
+    def test_sampling_is_opt_in(self):
+        report = self.simulate(supported(BASELINE) + loaded())
+        self.assertNotIn("downs", report)
+        self.assertEqual(report["entered"], 4)
+        for line in (status(), status().replace(b"[1/2]", b"[sampling=1]")):
+            self.rejected([(":ui", line)], sample=True)
+
+    def test_sampling_start_guards(self):
+        busy = [ARM[0], (":timing read", b"ERROR sample busy")]
+        self.assertIn("sampling session", self.rejected(busy, sample=True))
+        early = supported(BASELINE + [(":ui", status(DIGITS + "1", tick=4))])
+        self.assertIn("too early", self.rejected(early, sample=True))
+        for error in (b"ERROR sample busy", b"ERROR sample unavailable", b"ERROR sample unknown command"):
+            self.rejected(ARM + [(":sample start", error)], sample=True)
+        self.assertIn("too late", self.rejected(STARTED + [STOP], sample=True, start_delay=1))
+
+    def test_sampler_counts_do_not_imply_editor_input(self):
+        report = self.simulate(STARTED + loaded() + [(":sample read", COUNTS), STOP], sample=True)
+        self.assertEqual([report[k] for k in t.SAMPLE_FIELDS], [915, 9, 9, 4, 0, 10500, 0])
+        self.assertIs(report["captured_9_pairs"], True)
+        self.assertEqual(report["observed_taps"], 4)
+        self.assertEqual(report["entered"], 4)
+        self.assertIs(report["matched"], False)
+
+    def test_overflow_or_partial_capture(self):
+        for counts in (COUNTS.replace(b"peak=4 overflow=0", b"peak=16 overflow=2"),
+                       COUNTS.replace(b"downs=9 ups=9", b"downs=8 ups=8")):
+            report = self.simulate(STARTED + loaded() + [(":sample read", counts), STOP], sample=True)
+            self.assertIs(report["captured_9_pairs"], False)
+            self.assertEqual(report["overflow"], 2 if report["peak"] == 16 else 0)
+
+    def test_sampling_read_failure_still_stops(self):
+        for reply in (b"SAMPLE off", b"PRIVATE", COUNTS.replace(b"peak=4", b"peak=17"),
+                      COUNTS.replace(b"scans=915", b"scans=12"), COUNTS.replace(b"peak=4", b"peak=0"),
+                      COUNTS.replace(b"overflow=0", b"overflow=1"), COUNTS.replace(b"gap_us=10500", b"gap_us=0"),
+                      COUNTS.replace(b"down=0", b"down=1"), COUNTS.replace(b"ups=9", b"ups=7")):
+            self.rejected(STARTED + loaded() + [(":sample read", reply), STOP], sample=True)
+
+    def test_sampling_cleanup_keeps_original_failure(self):
+        load_error = STARTED + [(t.EXPR, b"PRIVATE")]
+        self.rejected(load_error + [STOP], sample=True)
+        failed_stop = (":sample stop", b"ERROR sample unavailable")
+        message = self.rejected(load_error + [failed_stop], sample=True)
+        self.assertIn("expansion result", message)
+        self.assertIn("sampling stopped", message)
+        self.rejected(STARTED + loaded() + [(":sample read", COUNTS), failed_stop], sample=True)
 
     def test_start_guards(self):
         for first in (status("PRIVATE"), status().replace(b" timing=1", b""),
