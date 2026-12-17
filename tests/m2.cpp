@@ -1548,11 +1548,13 @@ void catalog_checks() {
 #include "edit_selection.hpp"
 #include "history_undo.hpp"
 #include "response_probe.hpp"
+#include "short_taps.hpp"
 
 int main() {
     edit_selection_checks();
     history_undo_checks();
     response_probe_checks();
+    short_taps::checks();
     catalog_checks();
     approximation_checks();
     input_routing_checks();
