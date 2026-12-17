@@ -83,7 +83,10 @@ extern "C" void app_main() {
                 constexpr size_t prefix_size = sizeof(prefix) - 1;
                 if (count == 3 && std::memcmp(line, ":ui", 3) == 0)
                     touch_status(touch_ready);
-                else if (count == 10 && std::memcmp(line, ":editcheck", 10) == 0)
+                else if (count >= 8 && std::memcmp(line, ":timing ", 8) == 0) {
+                    line[count]='\0';
+                    touch_timing(touch_ready,line+8);
+                } else if (count == 10 && std::memcmp(line, ":editcheck", 10) == 0)
                     touch_editor_test(touch_ready);
                 else if (count == 8 && std::memcmp(line, ":oomtest", 8) == 0)
                     touch_oom_test(touch_ready);
@@ -95,8 +98,12 @@ extern "C" void app_main() {
                     touch_scroll_test(touch_ready);
                 else if (count >= prefix_size && std::memcmp(line, prefix, prefix_size) == 0)
                     measure(line + prefix_size, count - prefix_size);
-                else
-                    print_result(evaluate(line, count));
+                else {
+                    const bool timed=touch_serial_start();
+                    const auto result=evaluate(line,count);
+                    if (timed) touch_serial_done(result.ok);
+                    print_result(result);
+                }
             }
             count = 0;
             overflow = false;

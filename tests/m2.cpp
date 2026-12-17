@@ -5,6 +5,7 @@
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
 #include "../ports/tab5/main/display_pages.hpp"
+#include "../ports/tab5/main/response_probe.hpp"
 #include "../ports/tab5/main/editor_checks.hpp"
 #include "../ports/tab5/main/memory_workload.hpp"
 #include <algorithm>
@@ -1546,10 +1547,12 @@ void catalog_checks() {
 
 #include "edit_selection.hpp"
 #include "history_undo.hpp"
+#include "response_probe.hpp"
 
 int main() {
     edit_selection_checks();
     history_undo_checks();
+    response_probe_checks();
     catalog_checks();
     approximation_checks();
     input_routing_checks();

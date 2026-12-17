@@ -3,6 +3,7 @@
 #include "editor.hpp"
 #include "input.hpp"
 #include "display_pages.hpp"
+#include "response_probe.hpp"
 #include "caret_blink.hpp"
 #include "memory_workload.hpp"
 #include "memory_checks.hpp"
@@ -21,6 +22,7 @@
 #include <iterator>
 #include <new>
 #include <stdexcept>
+#include <utility>
 
 namespace openpicalc::ui {
 void* allocate_storage(std::size_t bytes) {
@@ -505,7 +507,7 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s history_setup=1\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s history_setup=1 timing=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
@@ -518,6 +520,48 @@ static void apply_update(InputUpdate update) {
     if (update==InputUpdate::relayout) worksheet();
     else if (update!=InputUpdate::none) dirty=true;
 }
+namespace {
+using openpicalc::diagnostics::ResponseProbe;
+using openpicalc::diagnostics::timing_cases;
+using Source=ResponseProbe::Source;
+ResponseProbe probe;
+int timing_index=-1;
+Worksheet saved_sheet;
+
+void end_trial() {
+    if (timing_index<0) return;
+    timing_index=-1;
+    // Only an empty, idle worksheet can accept a fixture.
+    editor.history.clear();
+    editor.reset_draft();
+    sheet=std::move(saved_sheet);
+    retained=false;
+    scroll=0;
+    dirty=true;
+    wait_release=true;
+}
+
+void handle_press(int x,int y,bool simulate) {
+    const bool timed=probe.waiting() && !toolbar.open() && !recovery.missing() &&
+                     !editor.input.empty() && !editor.selection && keys.hit(view(),x,y)=="Enter";
+    if (timed) probe.begin(simulate ? Source::sim : Source::touch,esp_timer_get_time(),epoch());
+    const auto response=router.touch_down(view(),x,y,recovery.missing());
+    if (timed) probe.dispatched(esp_timer_get_time(),!editor.error && editor.input.empty());
+    wait_release=response.wait_release;
+    apply_update(response.update);
+    if (timed) probe.laid_out(esp_timer_get_time());
+}
+}
+
+bool touch_serial_start() {
+    if (!probe.waiting() || timing_index>=0) return false;
+    probe.begin(Source::serial,esp_timer_get_time(),epoch());
+    return true;
+}
+void touch_serial_done(bool ok) {
+    probe.serial_done(esp_timer_get_time(),epoch(),ok);
+}
+
 static void poll_keyboard() {
     if (!keyboard_bus.ready) return;
     const auto now=esp_timer_get_time();
@@ -532,6 +576,7 @@ static void poll_keyboard() {
     });
     dirty|=mods!=dock.modifiers;
     if (attached==dock.attached) return;
+    if (probe.active) probe={};
 
     // Keep the DMA retirement schedule. Only invalidate the contents of each page.
     screen.setRotation(dock.attached ? 3 : 0);
@@ -549,7 +594,16 @@ static void poll_keyboard() {
 }
 static void poll_input() {
     int x=0,y=0;
+    if (probe.active) probe.scan(esp_timer_get_time());
     bool down=screen.getTouch(&x,&y)>0;
+    if (timing_index>=0) {
+        if (down) { probe={}; end_trial(); return; }
+        if (probe.waiting()) {
+            const auto target=view().key(5,4,keys.columns());
+            handle_press(target.x+target.w/2,target.y+target.h/2,true);
+        }
+        return;
+    }
     if (recovery.pending()) wait_release=true;
     if (wait_release) {
         if (!down) { wait_release=false; held=false; }
@@ -562,9 +616,9 @@ static void poll_input() {
         previous_x=press_x=x;
         previous_y=press_y=y;
         drag=Drag::none;
-        const auto response=router.touch_down(view(),x,y,recovery.missing());
-        wait_release=response.wait_release;
-        apply_update(response.update);
+        // A different input before a queued frame invalidates the measurement.
+        if (probe.needs_frame()) probe={};
+        handle_press(x,y,false);
         return;
     }
     if (recovery.missing() || !view().paper().contains(press_x,press_y)) return;
@@ -595,12 +649,23 @@ static void poll_input() {
 void touch_poll() {
     try {
         if (recovery.pending()) recovery.refresh(epoch());
-        poll_keyboard();
+        if (timing_index<0) poll_keyboard();
         bool was_held=held;
         poll_input();
         if (held || was_held) blink.restart(esp_timer_get_time());
-        present();
+        if (present() && probe.needs_frame())
+            probe.submitted(esp_timer_get_time(),epoch(),last_render_us);
+        if (timing_index>=0 && !probe.active) {
+            const auto answer=timing_cases[timing_index].answer;
+            probe.ok=probe.ok && editor.history.size()==1 &&
+                     (answer ? editor.result==answer :
+                      editor.result.size()==151 && editor.result[0]=='1' &&
+                      editor.result.find_first_not_of('0',1)==std::string::npos);
+            end_trial();
+        }
     } catch (const std::bad_alloc&) {
+        probe={};
+        end_trial();
         screen.clearClipRect();
         // Old line indices may no longer refer to the same history rows.
         // Release disposable layout data, keeping the editor and DMA schedule.
@@ -707,6 +772,65 @@ bool measure_ui_stage(const char* name,Operation operation) {
            unsigned(external.minimum_free_bytes));
     return true;
 }
+}
+
+void touch_timing(bool ready,const char* command) {
+    if (!ready) { puts("ERROR timing display unavailable"); return; }
+    const std::string_view cmd=command;
+    if (cmd=="stop") {
+        end_trial();
+        probe={};
+        puts("TIMING off");
+        return;
+    }
+    if (cmd=="read") {
+        if (probe.active) { puts("TIMING pending"); return; }
+        if (probe.source==Source::none) { puts("TIMING off"); return; }
+        const char* source=probe.source==Source::serial ? "serial" : probe.source==Source::sim ? "sim" : "touch";
+        printf("TIMING source=%s action_us=%lld layout_us=%lld submit_us=%lld render_us=%lld gap_us=%lld refresh=%u ok=%d\n",
+               source,(long long)probe.action_us,(long long)probe.layout_us,(long long)probe.submit_us,
+               (long long)probe.render_us,(long long)probe.gap_us,unsigned(probe.refresh),int(probe.ok));
+        return;
+    }
+    if (probe.active || held || toolbar.open() || recovery.missing() || recovery.pending() || dock.attached) {
+        puts("ERROR timing needs idle portrait mode");
+        return;
+    }
+    if (cmd=="arm") {
+        probe.arm();
+        puts("TIMING armed");
+        return;
+    }
+    if (cmd!="serial" && (cmd.size()!=5 || cmd.substr(0,4)!="run " ||
+                          unsigned(cmd[4]-'0')>=std::size(timing_cases))) {
+        puts("ERROR timing unknown case");
+        return;
+    }
+    if (wait_release || keys.page()!=Keyboard::Page::numbers || !editor.history.empty() ||
+        !editor.input.empty() || !editor.result.empty() || editor.error || editor.selection ||
+        editor.draft_selection || editor.can_undo() || editor.can_redo()) {
+        puts("ERROR timing requires empty worksheet");
+        return;
+    }
+    if (cmd=="serial") {
+        probe.arm();
+        puts("TIMING armed");
+        return;
+    }
+    timing_index=cmd[4]-'0';
+    saved_sheet=std::move(sheet);
+    try {
+        editor.press(timing_cases[timing_index].input);
+        redraw_test_draft();
+        // Keep fixture setup outside the measured interval.
+        vTaskDelay(2);
+        probe.arm();
+        puts("TIMING armed");
+    } catch (const std::exception&) {
+        end_trial();
+        probe={};
+        puts("ERROR timing preparation");
+    }
 }
 
 void touch_editor_test(bool ready) {
