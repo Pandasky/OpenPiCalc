@@ -7,6 +7,7 @@
 #include "../ports/tab5/main/display_pages.hpp"
 #include "../ports/tab5/main/editor_checks.hpp"
 #include "../ports/tab5/main/memory_workload.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 
@@ -513,6 +514,50 @@ void division_checks() {
         check(!saved.fraction_bars.empty(),"compound history restores editable fraction fields");
         saved.press("Enter");
         check(!saved.error && saved.result==expected,"restoring fractions preserves the exact value");
+    }
+}
+
+void power_recall_checks() {
+    // Check the mathematical scope independently of the caret's entry position.
+    struct Case { const char* expression; const char* expected; };
+    const Case cases[]={
+        {"2^3^2","512"}, {"(2^3)^2","64"}, {"-2^2","-4"}, {"(-2)^2","4"},
+        {"2^-2","1/4"}, {"2^-2^2","1/16"}, {"2^3/4","2"}, {"2^(1/2)+1","sqrt(2)+1"},
+        {"3/2^2","3/4"}, {"(3/2)^2","9/4"}, {"(1/2)^-2","4"},
+        {"(1/3+1/6)^2","1/4"}, {"(2^3)/(4^2)","1/2"},
+        {"(2*z)*(3*z)","6*z^2"}, {"z^2/3","z^2/3"}
+    };
+    for (const auto& sample:cases) {
+        Editor ed;
+        type(ed,sample.expression);
+        ed.press("Enter");
+        const std::string label=std::string("power recall ")+sample.expression;
+        check(!ed.error && ed.result==sample.expected && ed.history.size()==1,
+              (label+" initial result").c_str());
+        for (bool answer:{false,true}) {
+            Editor copy=ed;
+            const auto path=label+(answer ? " answer" : " original");
+            copy.press("Up");
+            if (!answer) copy.press("Up");
+            check(copy.selection && copy.selection->index==0 && copy.selection->answer==answer &&
+                  copy.input.empty(),(path+" selects the requested side").c_str());
+            copy.press("Enter");
+            // The original and answer have equal values but can have different structures.
+            const std::string_view source=answer ? sample.expected : sample.expression;
+            check(!copy.error && !copy.selection && !copy.input.empty() &&
+                  copy.result.empty() && copy.history.size()==1 &&
+                  copy.fraction_bars.size()==size_t(std::count(source.begin(),source.end(),'/')) &&
+                  std::count(copy.input.begin(),copy.input.end(),'^')==std::count(source.begin(),source.end(),'^'),
+                  (path+" inserts the selected structure without submitting").c_str());
+            const auto draft=copy.input;
+            const auto bars=copy.fraction_bars;
+            copy.press("Enter");
+            check(!copy.error && copy.result==sample.expected && copy.history.size()==2,
+                  (path+" preserves the exact result").c_str());
+            copy.recall(1,false);
+            check(!copy.error && copy.input==draft && copy.fraction_bars==bars &&
+                  copy.history.size()==2,(path+" stays stable on repeated recall").c_str());
+        }
     }
 }
 
@@ -1544,6 +1589,7 @@ int main() {
     history_hit_checks();
     draft_undo_checks();
     division_checks();
+    power_recall_checks();
     backspace_checks();
     CaretBlink blink;
     const int64_t started=5000000000LL;
