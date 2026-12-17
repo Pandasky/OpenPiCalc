@@ -29,15 +29,15 @@ void contact_probe_checks() {
           "holding across reads counts once and retains the longest scan gap");
 
     reader={};
-    for (int i=0;i<19;++i) reader.scan(10000LL*i,i%2==0);
+    for (int i=0;i<35;++i) reader.scan(10000LL*i,i%2==0);
     const auto over=reader.drain();
-    check(over.down && over.peak==16 && over.overflow==3 && over.downs==8 && over.ups==8,
+    check(over.down && over.peak==32 && over.overflow==3 && over.downs==16 && over.ups==16,
           "bounded sampler reports loss but preserves the latest state");
-    reader.scan(190000,true);
-    reader.scan(200000,false);
+    reader.scan(350000,true);
+    reader.scan(360000,false);
     const auto next=reader.drain();
-    check(!next.down && next.overflow==3 && next.ups==9 && next.downs==8 &&
-          reader.drain().ups==9,"drain frees capacity without repeating edges");
+    check(!next.down && next.overflow==3 && next.ups==17 && next.downs==16 &&
+          reader.drain().ups==17,"drain frees capacity without repeating edges");
     reader={};
     reader.scan(5000000,false);
     const auto reset=reader.drain();

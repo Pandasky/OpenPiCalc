@@ -1,7 +1,8 @@
-"""Observe two 1..9 touch sequences on Tab5. The second runs during 32 serial
+"""Observe two nine-digit touch sequences on Tab5. The second runs during 32 serial
 calculations that replace Giac's 32-entry history. Use a disposable session.
 """
 import argparse
+from collections import Counter
 import re
 from statistics import median
 import time
@@ -12,18 +13,19 @@ from tab5_latency import exchange
 
 
 DIGITS = b"123456789"
+REPEATED = b"177234568"
 EXPR = "subst(expand((x+1)^256),x,1)"
 ANSWER = str(1 << 256).encode()
 STATUS = re.compile(
     rb"M2 720x1280 touch=attached taps=(\d+) page=\[123 \+ -\] input=\[([0-9]*)\] "
     rb"result=\[.*?\] history=(\d+) latest=\w+ pages=3 refresh=(\d+) frames=(\d+) "
-    rb".* keyboard=touch angle=RAD (sampling=1 )?history_setup=1 timing=1"
+    rb".* keyboard=touch angle=RAD (delivery=1 )?(sampling=1 )?history_setup=1 timing=1"
 )
 SAMPLE_FIELDS = ("scans", "downs", "ups", "peak", "overflow", "gap_us", "down")
 SAMPLE = re.compile(b"SAMPLE" + b"".join(b" " + name.encode() + rb"=(\d{1,20})" for name in SAMPLE_FIELDS))
 
 
-def sample_counts(reply):
+def sample_counts(reply, capacity):
     if reply == b"SAMPLE off":
         raise RuntimeError("Sampling expired or stopped before the counters were read")
     match = SAMPLE.fullmatch(reply)
@@ -32,9 +34,9 @@ def sample_counts(reply):
     counts = dict(zip(SAMPLE_FIELDS, map(int, match.groups())))
     edges = counts["downs"] + counts["ups"]
     if (not counts["scans"] or counts["down"] > 1 or
-            counts["peak"] > min(edges, 16) or (edges and not counts["peak"]) or
+            counts["peak"] > min(edges, capacity) or (edges and not counts["peak"]) or
             edges + counts["overflow"] > counts["scans"] or
-            (counts["overflow"] and counts["peak"] != 16) or
+            (counts["overflow"] and counts["peak"] != capacity) or
             (counts["scans"] > 1 and not counts["gap_us"])):
         raise RuntimeError("Invalid sampling counters")
     if counts["down"]:
@@ -50,19 +52,26 @@ def stop_sampling(dev):
         raise RuntimeError("Could not confirm sampling stopped")
 
 
-def run(dev, seconds=120, sample=False):
+def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False):
     counters = None
     previous = b""
+    capacity = None
 
     def status():
-        nonlocal counters, previous
+        nonlocal counters, previous, capacity
         reply, _ = exchange(dev, ":ui")
         match = STATUS.fullmatch(reply)
         if not match:
             raise RuntimeError("Need portrait numeric keys, radians and a digit-only test draft")
-        taps, draft, history, refresh, frames, supported = match.groups()
+        taps, draft, history, refresh, frames, delivery, supported = match.groups()
+        if require_delivery and not delivery:
+            raise RuntimeError("Firmware does not advertise delivery=1")
         if sample and not supported:
             raise RuntimeError("Firmware does not advertise sampling=1")
+        limit = 32 if delivery else 16
+        if capacity is not None and capacity != limit:
+            raise RuntimeError("Delivery capability changed")
+        capacity = limit
         current = tuple(map(int, (taps, history, refresh, frames)))
         if counters is not None:
             if current[1] != counters[1] or any(a < b for a, b in zip(current, counters)):
@@ -82,7 +91,9 @@ def run(dev, seconds=120, sample=False):
         raise RuntimeError("Another timing measurement is active")
     pause = ("lift your finger, wait at least one second and for the workload to start"
              if sample else "pause one second")
-    print(f"READY. Tap 123456789 once, {pause}, then tap 123456789 again. "
+    expected = REPEATED if repeat else DIGITS
+    second = "177234568 (tap 7 twice)" if repeat else "123456789 again"
+    print(f"READY. Tap 123456789 once, {pause}, then tap {second}. "
           "No Enter or corrections.", flush=True)
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -95,9 +106,20 @@ def run(dev, seconds=120, sample=False):
     else:
         raise RuntimeError("Timed out waiting for control sequence")
 
-    if not sample:
-        return workload(dev, status, first)
+    if sample:
+        report = sampled_workload(dev, status, first, expected, capacity)
+    else:
+        report = workload(dev, status, first, expected)
+    if require_delivery:
+        report["delivery_passed"] = (
+            report["observed_taps"] == report["entered"] == report["during_load"] == len(expected)
+            and report["matched"]
+            and (not sample or report["captured_9_pairs"])
+        )
+    return report
 
+
+def sampled_workload(dev, status, first, expected, capacity):
     # The first nine presses must have ended before the independent sampler starts.
     control_end = time.monotonic()
     time.sleep(0.3)
@@ -113,8 +135,8 @@ def run(dev, seconds=120, sample=False):
     try:
         if time.monotonic() - control_end >= 1:
             raise RuntimeError("Sampling started too late. Repeat with the device idle")
-        report = workload(dev, status, first)
-        report.update(sample_counts(exchange(dev, ":sample read")[0]))
+        report = workload(dev, status, first, expected)
+        report.update(sample_counts(exchange(dev, ":sample read")[0], capacity))
     except BaseException as failure:
         try:
             stop_sampling(dev)
@@ -125,7 +147,7 @@ def run(dev, seconds=120, sample=False):
     return report
 
 
-def workload(dev, status, first):
+def workload(dev, status, first, expected):
     # A normal serial request works while there is a draft. The firmware's
     # automated timing fixtures require an empty sheet and must not be used here.
     print("CONTROL 9/9. Starting serial workload.", flush=True)
@@ -140,10 +162,13 @@ def workload(dev, status, first):
     time.sleep(0.7)
     taps, draft = status()
     after = draft[len(DIGITS):]
-    distinct = len(set(after).intersection(DIGITS))
-    return dict(observed_taps=taps - first, entered=len(after), matched=after == DIGITS,
-                during_load=during_load, missing_digits=len(DIGITS) - distinct,
-                extra_digits=len(after) - distinct, in_order=after == bytes(sorted(after)),
+    # Count occurrences, including both intentional presses of the same digit.
+    common = sum((Counter(after) & Counter(expected)).values())
+    order = b"0123456789" if expected == DIGITS else expected
+    ranks = [order.find(digit) for digit in after]
+    return dict(observed_taps=taps - first, entered=len(after), matched=after == expected,
+                during_load=during_load, missing_digits=len(expected) - common,
+                extra_digits=len(after) - common, in_order=-1 not in ranks and ranks == sorted(ranks),
                 queries=len(durations),
                 median_rtt_us=median(durations), max_rtt_us=max(durations))
 
@@ -154,6 +179,10 @@ def main():
     parser.add_argument("--seconds", type=int, default=120, help="Wait for first nine digits")
     parser.add_argument("--sample", action="store_true",
                         help="Also count independent touch transitions during the second sequence")
+    parser.add_argument("--require-delivery", action="store_true",
+                        help="Require delivery=1 and fail unless all nine digits arrive in order during load")
+    parser.add_argument("--repeat", action="store_true",
+                        help="Use 177234568 for the second sequence, including two consecutive 7 taps")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("Wait time must be positive")
@@ -163,16 +192,20 @@ def main():
     try:
         with dev:
             dev.reset_input_buffer()
-            stats = run(dev, args.seconds, args.sample)
+            stats = run(dev, args.seconds, args.sample, args.require_delivery, args.repeat)
     except (OSError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from None
     if args.sample:
         print("SAMPLER", *(f"{k}={stats.pop(k)}" for k in (*SAMPLE_FIELDS, "captured_9_pairs")))
         print("Nine pairs count only presses and releases. They cannot confirm key values "
-              "or rule out a missed press offset by a duplicate. The editor still uses the latest state.")
+              "or rule out a missed press offset by a duplicate. Check the editor results separately.")
     print("OBSERVED", *(f"{k}={v}" for k, v in stats.items()))
     print("Confirm the second sequence was attempted before the load ended. "
           "Counters cannot establish when a finger first touched the glass.")
+    if args.require_delivery:
+        if not stats["delivery_passed"]:
+            raise SystemExit("FAIL delivery checks")
+        print("PASS delivery checks")
 
 
 if __name__ == "__main__":

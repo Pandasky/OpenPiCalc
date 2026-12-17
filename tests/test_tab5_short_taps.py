@@ -2,7 +2,7 @@
 from contextlib import redirect_stdout
 import io
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import tab5_short_taps as t
 
@@ -35,16 +35,21 @@ STOP = (":sample stop", b"SAMPLE off")
 COUNTS = b"SAMPLE scans=915 downs=9 ups=9 peak=4 overflow=0 gap_us=10500 down=0"
 
 
-def loaded():
+def loaded(entered="1359", late="", extra_taps=0):
     script = []
     for i in range(32):
-        script.extend([(t.EXPR, ANSWER), (":ui", status(DIGITS + "1359"[:i // 5], tick=5 + i))])
-    return supported(script + [(":ui", status(DIGITS + "1359", tick=37))])
+        script.extend([(t.EXPR, ANSWER), (":ui", status(DIGITS + entered[:i // 3], tick=5 + i))])
+    total = 17 + len(entered + late) + extra_taps
+    return supported(script + [(":ui", status(DIGITS + entered + late, taps=total, tick=37))])
+
+
+def delivery(script):
+    return [(cmd, line.replace(b" angle=RAD ", b" angle=RAD delivery=1 ")) for cmd, line in script]
 
 
 class ShortTapsTest(unittest.TestCase):
-    def simulate(self, script, seconds=120, sample=False, start_delay=0):
-        device = object()
+    def simulate(self, script, seconds=120, sample=False, start_delay=0, cli=None, **options):
+        device = MagicMock() if cli is not None else object()
         replies = iter(script)
         now = 0.0
         self.commands = []
@@ -69,7 +74,12 @@ class ShortTapsTest(unittest.TestCase):
         self.output = io.StringIO()
         with patch.object(t, "exchange", exchange), patch.object(t.time, "sleep", sleep), \
                 patch.object(t.time, "monotonic", lambda: now), redirect_stdout(self.output):
-            report = t.run(device, seconds=seconds, sample=sample)
+            if cli is None:
+                report = t.run(device, seconds=seconds, sample=sample, **options)
+            else:
+                device.__enter__.return_value = device
+                with patch.object(t.serial, "Serial", return_value=device), patch("sys.argv", ["test", "PORT", *cli]):
+                    report = t.main()
         self.assertIsNone(next(replies, None), "Did not finish all 32 pairs and final status")
         return report
 
@@ -99,6 +109,65 @@ class ShortTapsTest(unittest.TestCase):
                 self.assertEqual(report["missing_digits"], 9 - len(set(entered)))
                 self.assertEqual(report["extra_digits"], len(entered) - len(set(entered)))
                 self.assertEqual(report["in_order"], list(entered) == sorted(entered))
+
+    def test_delivery_requires_capability_before_any_other_command(self):
+        for first in (READY[0], ARM[0], (":ui", status().replace(b"[1/2]", b"[delivery=1]"))):
+            with self.assertRaisesRegex(RuntimeError, "delivery=1"):
+                self.simulate([first], sample=True, require_delivery=True)
+            self.assertEqual(self.commands, [":ui"])
+
+    def test_delivery_requires_nine_timely_presses_in_order(self):
+        for entered, late, extra in [(DIGITS, "", 0), (DIGITS[:-1], "9", 0), (DIGITS, "", 1),
+                                     ("213456789", "", 0), ("123445678", "", 0)]:
+            with self.subTest(entered=entered, late=late, extra=extra):
+                script = delivery(supported(BASELINE) + loaded(entered, late, extra))
+                report = self.simulate(script, require_delivery=True)
+                self.assertIs(report["delivery_passed"], entered == DIGITS and not extra)
+
+    def test_repeat_keeps_two_intentional_sevens(self):
+        for entered, missing, extra, ordered in [("177234568", 0, 0, True), ("17234568", 1, 0, True),
+                                                  ("1777234568", 0, 1, True), ("172734568", 0, 0, False)]:
+            with self.subTest(entered=entered):
+                script = delivery(supported(BASELINE) + loaded(entered))
+                report = self.simulate(script, require_delivery=True, repeat=True)
+                self.assertEqual(report["missing_digits"], missing)
+                self.assertEqual(report["extra_digits"], extra)
+                self.assertIs(report["in_order"], ordered)
+                self.assertIs(report["delivery_passed"], entered == "177234568")
+
+    def test_sampled_delivery_checks_input_and_contacts(self):
+        for entered, counts, passed in [(DIGITS, COUNTS, True), ("1359", COUNTS, False),
+                                        (DIGITS, COUNTS.replace(b"downs=9 ups=9", b"downs=8 ups=8"), False),
+                                        (DIGITS, COUNTS.replace(b"peak=4", b"peak=18"), True),
+                                        (DIGITS, COUNTS.replace(b"downs=9 ups=9 peak=4 overflow=0",
+                                                                b"downs=16 ups=16 peak=32 overflow=2"), False)]:
+            script = delivery(STARTED + loaded(entered) + [(":sample read", counts), STOP])
+            report = self.simulate(script, sample=True, require_delivery=True)
+            self.assertIs(report["delivery_passed"], passed)
+
+    def test_sampler_limit_matches_firmware(self):
+        for peak in (16, 33):
+            counts = COUNTS.replace(b"downs=9 ups=9 peak=4 overflow=0",
+                                    f"downs=17 ups=17 peak={peak} overflow=2".encode())
+            script = delivery(STARTED + loaded() + [(":sample read", counts), STOP])
+            self.rejected(script, sample=True)
+
+    def test_cli_delivery_exit_and_anonymous_summary(self):
+        options = ["--require-delivery", "--repeat", "--sample"]
+        for entered in ("177234568", "875432176"):
+            script = delivery(STARTED + loaded(entered) + [(":sample read", COUNTS), STOP])
+            if entered == "177234568":
+                self.simulate(script, cli=options)
+                self.assertIn("PASS delivery", self.output.getvalue())
+            else:
+                with self.assertRaises(SystemExit) as error:
+                    self.simulate(script, cli=options)
+                self.assertNotEqual(error.exception.code, 0)
+                self.assertNotIn(entered, self.output.getvalue() + str(error.exception))
+                self.assertIn("delivery_passed=False", self.output.getvalue())
+            self.assertIn("SAMPLER", self.output.getvalue())
+            self.assertIn("OBSERVED", self.output.getvalue())
+            self.assertEqual(self.commands[-1], ":sample stop")
 
     def test_sampling_is_opt_in(self):
         report = self.simulate(supported(BASELINE) + loaded())

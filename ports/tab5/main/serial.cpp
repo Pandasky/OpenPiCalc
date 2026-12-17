@@ -104,9 +104,9 @@ extern "C" void app_main() {
                 else if (count >= prefix_size && std::memcmp(line, prefix, prefix_size) == 0)
                     measure(line + prefix_size, count - prefix_size);
                 else {
-                    const bool timed=touch_serial_start();
+                    if (touch_ready) touch_serial_start();
                     const auto result=evaluate(line,count);
-                    if (timed) touch_serial_done(result.ok);
+                    if (touch_ready) touch_serial_done(result.ok);
                     print_result(result);
                 }
             }

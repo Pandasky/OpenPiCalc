@@ -5,7 +5,7 @@ void touch_status(bool ready);
 bool touch_sampling();
 void touch_sample(bool ready,const char* command);
 void touch_timing(bool ready,const char* command);
-bool touch_serial_start();
+void touch_serial_start();
 void touch_serial_done(bool ok);
 void touch_scroll_test(bool ready);
 void touch_memory_test(bool ready);
