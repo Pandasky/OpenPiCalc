@@ -134,6 +134,9 @@ bool SheetLine::contains(int px,int py) const {
 bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
     const bool draft=kind==RowKind::draft;
     if (!contains(x1,y1) || (draft ? bool(editor.selection) : !selected(editor))) return false;
+    // A wide template can wrap as literal source in portrait. Do not anchor
+    // a drag to punctuation that will disappear when the same row fits again.
+    const auto* visible=!draft && !math.rows.empty() ? editor.history_highlights() : nullptr;
     // Use visible glyphs, including numerator and denominator on separate axes.
     auto nearest=[&](int px,int py,bool start) {
         const auto* row=math.row_at(py-axis);
@@ -145,6 +148,7 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
         for (const auto& mark:math.marks) {
             if (row && (mark.y<row->top || mark.y>=row->bottom)) continue;
             if (mark.kind!=Mark::letter && mark.kind!=Mark::dot && mark.kind!=Mark::times) continue;
+            if (visible && !(*visible)[mark.source]) continue;
             // A drag starting in the blank margin must not select the last digit.
             if (draft && start &&
                 (px<x+mark.x-6 || px>x+mark.x+mark.w+6 ||

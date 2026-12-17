@@ -364,7 +364,52 @@ void Editor::select_history(size_t index,bool answer) {
     draft_selection.reset();
     const auto& item=history[index];
     const auto& text=answer ? item.answer : item.input;
+    history_marks.reset();
     selection=HistorySelection{index,answer,0,int(text.size())};
+}
+
+const std::bitset<Editor::limit>* Editor::history_highlights() {
+    if (!selection) return nullptr;
+    if (history_marks) return &*history_marks;
+    const auto& item=history[selection->index];
+    const std::string_view text=selection->answer ? item.answer : item.input;
+
+    // Only the active selection needs a map. Use unwrapped math so rotation
+    // cannot turn a selected delimiter back into an invisible character.
+    // Long answers are drawn as plain text and never need a per-character map.
+    if (text.size()>limit || text.find_first_of("(^")==text.npos) return nullptr;
+    const auto math=layout(text,true,32,selection->answer ? nullptr : &item.fraction_bars,true);
+    std::bitset<limit> visible;
+    for (const auto& m:math.marks)
+        if (m.highlightable()) visible.set(m.source);
+    history_marks=visible;
+    return &*history_marks;
+}
+
+void Editor::adjust_history_selection(bool left) {
+    auto& range=*selection;
+    const auto& item=history[range.index];
+    const int length=int((range.answer ? item.answer : item.input).size());
+    const auto* visible=history_highlights();
+    auto seek=[&](int pos,int step) {
+        while (visible && pos>=0 && pos<length && !(*visible)[pos]) pos+=step;
+        return pos;
+    };
+
+    // Work with inclusive visible endpoints. Even a one-digit selection
+    // retains its direction, so the opposite arrow can expand it again.
+    int first=seek(range.begin(),1), last=seek(range.end()-1,-1);
+    if (first>last) return;
+    const int start=seek(0,1), finish=seek(length-1,-1);
+    const bool whole=first==start && last==finish;
+    const bool move_end=whole ? left : range.anchor<range.focus;
+    const int step=left ? -1 : 1;
+    if (move_end) last=seek(last+step,step);
+    else first=seek(first+step,step);
+    if (first<0 || first>last || last>=length) return;
+    if (first==start && last==finish) { first=0; last=length-1; }
+    range.anchor=move_end ? first : last+1;
+    range.focus=move_end ? last+1 : first;
 }
 
 void Editor::recall(size_t index,bool answer) {
@@ -440,13 +485,7 @@ bool Editor::history_key(const std::string& key) {
     }
     if (key=="Shift+Left" || key=="Shift+Right") {
         if (selection) {
-            auto& range=*selection;
-            const auto& item=history[range.index];
-            int length=int((range.answer ? item.answer : item.input).size());
-            if (key=="Shift+Right" && range.anchor==0 && range.focus==length)
-                std::swap(range.anchor,range.focus);
-            int next=range.focus+(key=="Shift+Left" ? -1 : 1);
-            if (next>=0 && next<=length && next!=range.anchor) range.focus=next;
+            adjust_history_selection(key=="Shift+Left");
         } else if (!input.empty()) {
             const int anchor=draft_selection ? draft_selection->anchor : cursor;
             select_draft(anchor,cursor+(key=="Shift+Left" ? -1 : 1),draft_layout());

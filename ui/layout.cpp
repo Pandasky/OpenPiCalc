@@ -349,6 +349,9 @@ void include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
     Typesetter t{text,false,&bars,true};
     t.parse(0,int(text.size()),32);
     for (const auto& box:t.boxes) {
+        // A radical's strokes all refer to the first byte of "sqrt(". If
+        // selected without a radicand, keep the incomplete call, never just "s".
+        if (box.kind==radical && begin<=box.a && end==box.a+1) end=box.a+5;
         if (box.kind==group && begin==box.a+1 && end>=box.b) begin=box.a;
         if ((box.kind==group || box.kind==radical) && end==box.b-1 && begin<=box.a)
             end=box.b;

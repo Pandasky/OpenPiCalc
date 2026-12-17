@@ -101,6 +101,29 @@ void fail_layout(const openpicalc::ui::Editor& editor) {
     require(false,"layout allocation failure was not reached");
 }
 
+void check_selection_failure() {
+    using namespace openpicalc::ui;
+    Editor ed;
+    ed.history.emplace_back("(9)/(5)","9/5",std::vector<int>{3});
+    for (auto key:{"7","+","Up","Up"}) ed.press(key);
+    const std::string key="Shift+Right";
+    failure=Fail::next;
+    try { ed.press(key); }
+    catch (const std::bad_alloc&) {}
+    require(std::exchange(failure,Fail::none)==Fail::none && ed.selection &&
+            ed.selection->anchor==0 && ed.selection->focus==7 && ed.input=="7+" &&
+            ed.cursor==2 && ed.history.size()==1,"failed selection changed focus or draft");
+    ed.press(key); // Rebuild the map after the failure.
+    failure=Fail::next;
+    ed.press(key); // No fresh allocation to reach the last digit.
+    require(std::exchange(failure,Fail::none)==Fail::next && ed.selection &&
+            ed.selection->begin()==5 && ed.selection->end()==6,"selection map not reused");
+    ed.press("Enter");
+    require(!ed.error && ed.input=="7+5" && ed.cursor==3 && ed.history.size()==1,
+            "retry inserted the wrong fraction field");
+    std::puts("PASS history selection allocation failure, retry and reuse");
+}
+
 void check_delete_undo_failure() {
     using namespace openpicalc::ui;
     auto denied=[](Editor& editor,Fail stage) {
@@ -380,6 +403,7 @@ int main(int argc,char** argv) {
         check_value("ans()","1/2");
         std::puts("PASS 256 repeated scanner failures followed by ans()");
 #ifdef OPENPICALC_OOM_TEST
+        check_selection_failure();
         check_delete_undo_failure();
         check_save_failure(ctx,"v:=10^80","1"+std::string(79,'0')+"1");
         check_save_failure(ctx,"v:=0","1");

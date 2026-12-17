@@ -56,6 +56,8 @@ struct Editor {
     std::optional<DraftSelection> draft_selection;
     bool select_draft(int anchor,int focus,const Layout& layout);
     void select_history(size_t index, bool answer);
+    // Null for plain selections where every offset is visible.
+    const std::bitset<limit>* history_highlights();
     bool latest_large = false;
     std::string input;
     std::vector<int> fraction_bars; // Slash offsets inserted by the Frac key.
@@ -91,6 +93,8 @@ private:
     void remove_row(size_t index,SavedDraft& undo);
     void restore_edit(bool redo);
     void invalidate_last_answer() noexcept;
+    std::optional<std::bitset<limit>> history_marks;
+    void adjust_history_selection(bool left);
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);
     void insert_text(const std::string& text,int back,const std::vector<int>& bars,size_t history_prefix=0);
@@ -101,6 +105,9 @@ struct Mark {
     char character;
     unsigned char run=0; // Zero identifies structural characters outside editable runs.
     int x, y, w, h, font_px, source;
+    bool highlightable() const {
+        return kind==letter || kind==dot || kind==times || (kind==line && h==0);
+    }
     Mark(Kind k,int x,int y,int w,int h,int font,char c,int offset=-1)
         : kind(k),character(c),x(x),y(y),w(w),h(h),font_px(font),source(offset) {}
 };

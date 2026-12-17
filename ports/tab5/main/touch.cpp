@@ -155,11 +155,11 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
 constexpr uint32_t highlight=0x22685fu;
 void highlight_marks(const SheetLine& line,int axis,int begin,int end) {
     for (const auto& mark:line.math.marks) {
-        if (mark.source<begin || mark.source>=end) continue;
-        if (mark.kind==Mark::letter || mark.kind==Mark::dot || mark.kind==Mark::times)
-            screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
-        else if (mark.kind==Mark::line && mark.h==0)
+        if (mark.source<begin || mark.source>=end || !mark.highlightable()) continue;
+        if (mark.kind==Mark::line)
             screen.fillRect(line.x+mark.x,axis+mark.y-1,mark.w,3,highlight);
+        else
+            screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
     }
 }
 

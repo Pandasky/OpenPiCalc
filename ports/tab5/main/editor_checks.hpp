@@ -150,6 +150,26 @@ inline const char* check_input_modes() {
     if (device.modifiers || ed.selection || ed.draft_selection || ed.input!="12+34" ||
         ed.cursor!=cursor || ed.history.size()!=rows || ed.history.back().input!="log(100)" ||
         ed.history.back().answer!="2") return "A164 restore history";
+
+    // Reuse the recalled, then submitted (1)/(3)+(1)/(6) above. Force each
+    // endpoint past its limit, insert one digit and undo without resubmitting.
+    for (bool left:{true,false}) {
+        for (int i=0;i<4;++i) press(0xbb);
+        if (!ed.selection || ed.selection->answer || ed.selection->index+2!=rows ||
+            ed.history[rows-2].input!="(1)/(3)+(1)/(6)") return "A164 fraction source";
+        event(0xb1);
+        for (int i=0;i<16;++i) press(left ? 0xca : 0xcc);
+        event(0x31);
+        const int digit=left ? 1 : 13;
+        if (!ed.selection || ed.selection->begin()!=digit || ed.selection->end()!=digit+1)
+            return "A164 fraction selection limit";
+        press(0xbd);
+        // Escape left the caret before 34, at the active end of its old selection.
+        if (ed.error || ed.selection || ed.input!=(left ? "12+134" : "12+634") ||
+            ed.cursor!=cursor+1 || ed.history.size()!=rows) return "A164 fraction digit";
+        undo();
+        if (ed.input!="12+34" || ed.cursor!=cursor) return "A164 fraction digit undo";
+    }
     return nullptr;
 }
 

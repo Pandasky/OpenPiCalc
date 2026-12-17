@@ -836,6 +836,105 @@ void recall_integrity_checks() {
     }
 }
 
+void fraction_selection_checks() {
+    for (bool left:{true,false}) {
+        Editor ed;
+        for (auto key:{"Frac","9","Next","5","Enter","Up","Up"}) ed.press(key);
+        const auto sheet=vertical_sheet(ed,1280,664);
+        const auto& line=row(sheet,RowKind::expression);
+        const auto shrink=left ? "Shift+Left" : "Shift+Right";
+        const auto expand=left ? "Shift+Right" : "Shift+Left";
+        auto visible=[&] {
+            if (!line.selected(ed)) return false;
+            for (const auto& m:line.math.marks) {
+                if (m.source<ed.selection->begin() || m.source>=ed.selection->end()) continue;
+                if (m.kind==Mark::letter || (m.kind==Mark::line && !m.h)) return true;
+            }
+            return false;
+        };
+        for (int i=0;i<8;++i) {
+            ed.press(shrink);
+            check(visible(),"shrinking a fraction keeps a visible history highlight");
+        }
+        const int digit=left ? 1 : 5;
+        check(ed.selection->begin()==digit && ed.selection->end()==digit+1,
+              "only the numerator or denominator remains at the selection limit");
+        ed.press(expand);
+        check(ed.selection->begin()<=3 && ed.selection->end()>3,
+              "the reverse direction immediately brings the fraction bar back");
+        ed.press(expand);
+        check(ed.selection->begin()==0 && ed.selection->end()==7,
+              "expanding restores the whole fraction including its template");
+        ed.press(shrink); ed.press(shrink); ed.press("Enter");
+        check(!ed.selection && !ed.error && ed.input==(left ? "9" : "5") && ed.cursor==1 &&
+              ed.fraction_bars.empty() && ed.history.size()==1,
+              "confirming the last digit recalls just that digit without submitting");
+        ed.press("Undo");
+        check(ed.input.empty() && ed.history.size()==1,"one undo removes only the selected digit");
+    }
+    // Both directions must still work after expanding back to the whole item.
+    for (bool left:{true,false}) {
+        Editor ed;
+        if (left) {
+            for (auto key:{"Frac","Frac","9","Next","5","Next","Next","7","Enter"}) ed.press(key);
+        } else {
+            for (auto key:{"Frac","7","Next","Frac","9","Next","5","Enter"}) ed.press(key);
+        }
+        check(!ed.error && ed.result==(left ? "9/35" : "35/9"),"submit a nested fraction");
+        ed.press("Up"); ed.press("Up");
+        ed.press(left ? "Shift+Right" : "Shift+Left");
+        ed.press(left ? "Shift+Left" : "Shift+Right");
+        for (int i=0;i<2;++i) ed.press(left ? "Shift+Left" : "Shift+Right");
+        ed.press("Enter");
+        check(!ed.error && ed.input=="(9)/(5)" && ed.fraction_bars==std::vector<int>{3} &&
+              ed.cursor==7 && ed.history.size()==1,"extract the inner fraction in either direction");
+        ed.press("Enter");
+        check(ed.result=="9/5" && ed.history.size()==2,"inner fraction evaluates only after confirmation");
+    }
+
+    Editor mixed;
+    mixed.history.emplace_back("sqrt(9)+1","4");
+    mixed.press("Up"); mixed.press("Up");
+    mixed.press("Shift+Left"); mixed.press("Shift+Left"); mixed.press("Enter");
+    check(!mixed.error && mixed.input=="sqrt(9)","skip hidden closing delimiter of a complete radical");
+    mixed.press("Undo"); mixed.press("Up"); mixed.press("Up");
+    for (int i=0;i<4;++i) mixed.press("Shift+Left");
+    mixed.press("Enter");
+    check(mixed.error && mixed.input.empty() && mixed.result=="Select a complete expression",
+          "the radical sign alone cannot insert the first letter of its function name");
+
+    Editor wide;
+    const std::string numerator="123456789012345678901234567890";
+    wide.history.emplace_back("("+numerator+")/(5)","24691357802469135780246913578",std::vector<int>{32});
+    wide.latest_large=true;
+    wide.select_history(0,false);
+    const auto portrait=vertical_sheet(wide,720,592);
+    const auto& narrow=row(portrait,RowKind::expression);
+    check(!narrow.math.rows.empty() && narrow.math.marks.front().character=='(' &&
+          narrow.select_range(wide,narrow.x,narrow.axis,narrow.x+10,narrow.axis),
+          "drag over the source delimiter of a fraction too wide for portrait");
+    const auto landscape=vertical_sheet(wide,1280,664);
+    const auto& stacked=row(landscape,RowKind::expression);
+    check(stacked.selected(wide) && stacked.math.rows.empty() && wide.selection->begin()==1 &&
+          wide.selection->end()==2 && stacked.math.caret(1).y<0,
+          "landscape still highlights the first numerator digit after rotation");
+    wide.press("Enter");
+    check(!wide.error && wide.input=="1","confirm only the highlighted digit after rotation");
+
+    Editor long_text;
+    long_text.history.emplace_back("10^150","1"+std::string(150,'0'));
+    long_text.press("Up");
+    for (int i=0;i<160;++i) long_text.press("Shift+Left");
+    long_text.press("Enter");
+    check(!long_text.error && long_text.input=="1","long plain answers retain character selection");
+
+    Editor answer;
+    answer.history.emplace_back("1/2+1/3","(5)/(6)");
+    answer.press("Up");
+    answer.press("Shift+Right"); answer.press("Shift+Right"); answer.press("Enter");
+    check(!answer.error && answer.input=="6","select a single denominator in the answer");
+}
+
 void history_selection_checks() {
     Editor ed;
     type(ed,"2x+3");
@@ -1414,6 +1513,7 @@ int main() {
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
     check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
+    fraction_selection_checks();
     history_selection_checks();
     recall_integrity_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
