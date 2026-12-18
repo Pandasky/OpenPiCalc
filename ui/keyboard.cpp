@@ -162,7 +162,7 @@ std::string_view Toolbar::route(std::string_view action) {
             while (std::string_view(item(focus).action)=="Info");
             return {};
         }
-        if (action=="Enter") action=item(focus).action;
+        action=command(action);
         if (action=="Info" || action=="Approx") return {};
         if (action=="Escape" || action.empty()) { *this={}; return {}; }
     }

@@ -52,7 +52,7 @@
 
 两种布局共用一个草稿、光标、选区、撤销与重做记录、历史和本机 Giac 会话。切换时按新宽度重排并让所选题目可见。未选中历史时回到草稿。旋转不会提交题目。
 
-**顶部操作**　当前是 Scratchpad 计算草稿。点左上角计算器图标或键盘的 Menu，选 Algebra → Factor 或 Expand、Calculus → Derivative。菜单只插入模板，光标落在第一个空位。点 Scratchpad → Edit 可撤销、重做。点 RAD 或 DEG 改变实际计算角度单位，切到 DEG 后算 `sin(30)` 应得 1/2。点右上角信息图标或 Scratchpad → Settings & Status 可看角度、输入设备和 [INA226 总线电压](https://docs.m5stack.com/en/core/Tab5)。无法读取时显示 N/A，不据此估算电量。此处只实现计算草稿，文档页和绘图页尚未实现。
+**顶部操作**　当前是 Scratchpad 计算草稿。点左上角计算器图标或键盘的 Menu，选 Algebra → Factor 或 Expand、Calculus → Derivative。菜单只插入模板，光标落在第一个空位。点 Scratchpad → Edit 可撤销、重做。点 RAD 或 DEG 改变实际计算角度单位，切到 DEG 后算 `sin(30)` 应得 1/2。计算期间角度固定。若状态面板显示 `Angle (busy)`，点该行或按 Enter 会保留面板和草稿，等提示消失再确认才切换。点右上角信息图标或 Scratchpad → Settings & Status 可看角度、输入设备和 [INA226 总线电压](https://docs.m5stack.com/en/core/Tab5)。无法读取时显示 N/A，不据此估算电量。此处只实现计算草稿，文档页和绘图页尚未实现。
 
 Tab5 在竖屏输入 `12+34` 后接入 A164。预期横屏仍显示 `12+34│`，按 Ctrl+Z 变为 `12+3│`，拔出后点右上方键盘条的重做箭头，恢复 `12+34│`，Enter 得 46。自动旋转和触摸箭头是 Tab5 的适配。再在分母或选中一段历史时切换，检查选区、分式和点按位置。需分别验证冷启动已接键盘、运行中接入和拔出。测试时遵循设备的连接和供电说明。
 

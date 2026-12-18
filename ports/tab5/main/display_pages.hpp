@@ -2,13 +2,17 @@
 
 #include "../../../ui/keyboard.hpp"
 #include <cstdint>
+#include <string_view>
 
 namespace openpicalc {
 // Keep the hit areas of the frame sent to the display. On a page switch
 // part of the previous Enter can already map to Del in the next layout.
 struct BusyKeys {
-    ui::Bounds enter{}, approx{};
-    bool contains(int x,int y) const { return enter.contains(x,y) || approx.contains(x,y); }
+    ui::Bounds enter{}, approx{}, stale_paper{};
+    bool angle_locked=false;
+    bool contains(int x,int y) const {
+        return enter.contains(x,y) || approx.contains(x,y) || stale_paper.contains(x,y);
+    }
 };
 
 // A fresh submission can wait briefly for its answer. Let the first new
@@ -22,6 +26,7 @@ public:
     BusyKeys disabled(const ui::Workspace& view,const ui::Keyboard& keys) const {
         BusyKeys result;
         result.approx=view.approximate_button();
+        result.angle_locked=true;
         if (dim_enter() && !view.physical && keys.page()!=ui::Keyboard::Page::catalog)
             result.enter=view.key(ui::Keyboard::rows-1,keys.columns()-1,keys.columns());
         return result;
@@ -84,6 +89,23 @@ public:
         for (int page=0;page<3;++page)
             if (in_use(page,epoch) && disabled[page].contains(x,y)) return true;
         return false;
+    }
+    // The same key can confirm a unit change, close a panel or navigate
+    // history. Block only commands whose displayed target is out of date.
+    bool blocks_command(uint32_t epoch,const ui::Toolbar& bar,std::string_view key) const {
+        const bool angle=bar.command(key)=="Angle";
+        if (!angle && !bar.navigates_history(key)) return false;
+        for (int page=0;page<3;++page) {
+            const auto& controls=disabled[page];
+            if (in_use(page,epoch) && (angle ? controls.angle_locked : controls.stale_paper.h>0))
+                return true;
+        }
+        return false;
+    }
+    // A result replaces the rows under a finger even on a short job that
+    // never displayed a busy frame. Only a successful submit clears a page.
+    void replace_worksheet(ui::Bounds paper) {
+        for (auto& controls:disabled) controls.stale_paper=paper;
     }
     void submit(int page,uint32_t epoch_after_request,BusyKeys keys={}) {
         disabled[page]=keys;

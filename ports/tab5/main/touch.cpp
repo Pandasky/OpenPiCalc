@@ -75,7 +75,7 @@ bool IRAM_ATTR refresh_done(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_
 uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
-    bool initialized=false, enter_dimmed=false;
+    bool initialized=false, enter_dimmed=false, angle_locked=false;
     bool undo_available=false, redo_available=false, approx_available=false;
     uint8_t modifiers=0;
     Session::Angle angle=Session::Angle::radians;
@@ -374,7 +374,7 @@ void draw_tabs() {
 const char* unit_name(Session::Angle angle) {
     return angle==Session::Angle::radians ? "RAD" : angle==Session::Angle::degrees ? "DEG" : "GRD";
 }
-void draw_bar(Session::Angle unit,bool approx_available) {
+void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked) {
     int h=view().bar(), cy=h/2, w=screen.width();
     screen.fillRect(0,0,w,h,0x243b48u);
     screen.fillRect(0,0,72,h,0x12232du);
@@ -394,12 +394,12 @@ void draw_bar(Session::Angle unit,bool approx_available) {
     screen.fillRoundRect(button.x+3,button.y+5,button.w-6,button.h-10,8,
                          approx_available ? accent : disabled_fill);
     draw_approx(button.x+button.w/2,cy,17,approx_available ? bg : disabled_ink);
-    label(screen,unit_name(unit),w-159,cy-12,3,ink);
+    label(screen,unit_name(unit),w-159,cy-12,3,angle_locked ? disabled_ink : ink);
     screen.drawRoundRect(w-59,cy-12,34,24,3,ink);
     screen.fillRect(w-24,cy-5,3,10,ink);
     label(screen,"i",w-48,cy-8,2,accent);
 }
-void draw_panel(Session::Angle unit) {
+void draw_panel(Session::Angle unit,bool angle_locked) {
     for (int i=0;i<toolbar.count();++i) {
         const auto box=toolbar.row_bounds(view(),i);
         if (toolbar.panel==Toolbar::Panel::catalog && (i==0 || i==toolbar.count()-1)) {
@@ -422,14 +422,15 @@ void draw_panel(Session::Angle unit) {
         }
         const auto entry=toolbar.item(i);
         std::string_view action=entry.action;
-        bool disabled=(action=="Undo" && !editor.can_undo()) ||
+        const bool locked=action=="Angle" && angle_locked;
+        bool disabled=locked || (action=="Undo" && !editor.can_undo()) ||
                       (action=="Redo" && !editor.can_redo());
         screen.fillRect(box.x,box.y,box.w,box.h,i==toolbar.focus ? 0x325764u : 0x243b48u);
         screen.drawFastHLine(box.x,box.y+box.h-1,box.w,0x466572u);
-        label(screen,entry.title,box.x+18,box.y+22,3,disabled ? dim : ink);
+        label(screen,locked ? "Angle (busy)" : entry.title,box.x+18,box.y+22,3,disabled ? dim : ink);
         if (toolbar.panel==Toolbar::Panel::status && i<3) {
             const char* detail=i==0 ? unit_name(unit) : i==1 ? (dock.attached ? "A164" : "Touch") : voltage;
-            label(screen,detail,box.x+box.w-int(std::strlen(detail))*18-18,box.y+22,3,accent);
+            label(screen,detail,box.x+box.w-int(std::strlen(detail))*18-18,box.y+22,3,locked ? dim : accent);
         }
     }
 }
@@ -445,6 +446,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
     int index=page_ring.writable(epoch(),preferred);
     if (index<0) return false;
     auto& page=pages[index];
+    const auto blocked=progress ? progress->disabled(view(),keys) : openpicalc::BusyKeys{};
     bool in_view=caret_in_view;
     if (dirty || !page.current || page.caret_on!=show_caret) {
         page.current=false;
@@ -456,8 +458,9 @@ bool present(const Session::Angle* snapshot=nullptr) {
         const auto unit=snapshot ? *snapshot : display_angle();
         const bool enabled=!toolbar.open() && !recovery.missing() && editor.can_approximate();
         if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
-            page.approx_available!=enabled)
-            draw_bar(unit,enabled);
+            page.approx_available!=enabled || page.angle_locked!=blocked.angle_locked)
+            draw_bar(unit,enabled,blocked.angle_locked);
+        page.angle_locked=blocked.angle_locked;
         page.approx_available=enabled;
         page.angle=unit;
         page.modifiers=dock.modifiers;
@@ -477,7 +480,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
             }
         }
         if (toolbar.open()) {
-            draw_panel(unit);
+            draw_panel(unit,blocked.angle_locked);
             in_view=false;
             const auto b=toolbar.row_bounds(view(),0);
             page.ink_bounds.push_back({b.x,b.y,b.w,b.h*toolbar.count()});
@@ -499,7 +502,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
     // Timestamp the successful driver handoff, not a physical scanout.
     if (dirty) digits.submitted();
     const uint32_t submitted_at=epoch();
-    page_ring.submit(index,submitted_at,progress ? progress->disabled(view(),keys) : openpicalc::BusyKeys{});
+    page_ring.submit(index,submitted_at,blocked);
     recovery.submitted(submitted_at);
     // Both blink phases belong to one scene. An edit or a slide invalidates the previous pair.
     if (dirty) for (auto& old:pages) old.current=false;
@@ -613,7 +616,7 @@ void begin_capture() {
 }
 
 void handle_press(int x,int y,bool simulate,uint32_t sampled_frame,int64_t sampled=0) {
-    const auto key=y<view().bar() ? view().header_hit(x,y) : keys.hit(view(),x,y);
+    const auto key=toolbar.open() || y<view().bar() ? toolbar.hit(view(),x,y) : keys.hit(view(),x,y);
     const bool submit=!simulate && ((!editor.input.empty() && key=="Enter") ||
         (key=="Approx" && editor.can_approximate()));
     const bool measure=digits.recording() && !simulate &&
@@ -621,8 +624,9 @@ void handle_press(int x,int y,bool simulate,uint32_t sampled_frame,int64_t sampl
         openpicalc::tab5::digit_key(key);
     // Submission may start a second draft, but cannot replace an unshown edit.
     if (digits.recording() && !measure && (!submit || digits.pending())) digits.invalidate();
-    if (!simulate && !toolbar.open() && !recovery.missing() &&
-        page_ring.blocks_touch(sampled_frame,x,y)) {
+    if (!simulate && !recovery.missing() &&
+        (page_ring.blocks_command(sampled_frame,toolbar,key) ||
+         (!toolbar.open() && page_ring.blocks_touch(sampled_frame,x,y)))) {
         // Consume the entire contact, even if a ready frame arrives mid-press.
         wait_release=true;
         return;
@@ -658,6 +662,7 @@ void touch_serial_done(bool ok) {
 static void poll_keyboard() {
     if (!keyboard_bus.ready) return;
     const auto now=esp_timer_get_time();
+    const uint32_t sampled_frame=epoch();
     const bool attached=dock.attached;
     const uint8_t mods=dock.modifiers;
     dock.poll(now,keyboard_bus,[&](const std::string& key) {
@@ -665,6 +670,7 @@ static void poll_keyboard() {
         if (held) wait_release=true;
         // A poll can deliver several keys before present() runs.
         if (recovery.pending()) return;
+        if (!recovery.missing() && page_ring.blocks_command(sampled_frame,toolbar,key)) return;
         apply_update(router.dispatch(key,dock.attached,recovery.missing()));
         blink.restart(esp_timer_get_time());
     });
@@ -808,6 +814,7 @@ static void finish_evaluation() {
     const bool ok=value.ok;
     editor.finish_submission(std::move(value));
     progress.reset();
+    page_ring.replace_worksheet(view().paper());
     if (!ok || editor.error) digits.invalidate();
     if (probe.needs_frame()) probe.dispatched(esp_timer_get_time(),ok && !editor.error);
     if (held && view().paper().contains(press_x,press_y)) wait_release=true;

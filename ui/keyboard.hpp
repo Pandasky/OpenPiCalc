@@ -42,6 +42,13 @@ struct Toolbar {
     Item item(int row) const;
     Bounds row_bounds(const Workspace& view,int row) const;
     std::string_view hit(const Workspace& view,int x,int y) const;
+    // Resolve confirmation without changing the active panel or its focus.
+    std::string_view command(std::string_view action) const {
+        return open() && action=="Enter" ? item(focus).action : action;
+    }
+    bool navigates_history(std::string_view action) const {
+        return !open() && (action=="Up" || action=="Down");
+    }
     // Returns only actions intended for the session or editor.
     std::string_view route(std::string_view action);
 };

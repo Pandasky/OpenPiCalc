@@ -8,6 +8,12 @@ InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool lay
     if (layout_unavailable)
         return action.empty() || action=="Approx" ? InputUpdate::none : InputUpdate::relayout;
     if (action=="Approx" && !editor.can_approximate()) return InputUpdate::none;
+    if (editor.busy()) {
+        // Do not close a panel or reset its focus for a locked setting.
+        if (toolbar.command(action)=="Angle") return InputUpdate::none;
+        // Ignored history navigation must not rebuild a scrolled worksheet.
+        if (toolbar.navigates_history(action)) return InputUpdate::none;
+    }
 
     // A panel may consume Enter or translate it to a template. Only forward
     // the returned action, never the original key again.
