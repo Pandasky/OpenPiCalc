@@ -460,6 +460,44 @@ inline const char* check_long_draft(int width,int height) {
     return nullptr;
 }
 
+// Fixed editable inputs for host replay and the two manual touch trials.
+inline std::string long_submission(bool failed) {
+    std::string text=failed ? "0/0" : "7";
+    text.reserve(127);
+    for (int i=0;i<4;++i) text+="+(subst(expand((x+1)^256),x,1))";
+    return text;
+}
+
+// Deliver the same answer on either side of Undo. With eight edits the
+// oldest retained empty snapshot may belong to Clear, not to submission.
+inline const char* check_submission_undo() {
+    using namespace ui;
+    for (bool cleared:{false,true}) for (bool finish_first:{false,true}) {
+        Editor ed;
+        ed.press("1/3+1/6");
+        const auto request=ed.begin_submission(false);
+        if (!request) return "undo submission";
+        auto answer=Session::current().evaluate(*request,Session::Evaluation::standard,
+                                                Session::Syntax::calculator);
+        if (!answer.ok || answer.text!="1/2") return "undo arithmetic";
+        if (cleared) { ed.press("8"); ed.press("Clear"); }
+        for (char c='1';c<='8';++c) ed.press(std::string(1,c));
+        if (finish_first) ed.finish_submission(std::move(answer));
+        for (int i=0;i<8;++i) ed.press("Undo");
+        if (!finish_first) ed.finish_submission(std::move(answer));
+        if (ed.busy() || ed.history.size()!=1 || ed.history.back().answer!="1/2" ||
+            !ed.input.empty() || ed.cursor || ed.can_undo() || !ed.can_redo())
+            return "undo depth";
+        ed.press("Redo");
+        if (ed.input!="1") return "redo after submission";
+        ed.press("Undo");
+        ed.press("+");
+        if (ed.input!=(cleared ? "+" : "(1/2)+"))
+            return cleared ? "resumed after Clear" : "lost answer after Undo";
+    }
+    return nullptr;
+}
+
 inline const char* check_fraction_undo() {
     ui::Editor editor;
     ui::Keyboard keys;

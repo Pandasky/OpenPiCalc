@@ -230,7 +230,11 @@ Editor::SavedDraft Editor::snapshot() const {
 
 void Editor::remember_edit() {
     auto previous=snapshot();
-    if (undo_steps.size()==undo_limit) undo_steps.erase(undo_steps.begin());
+    if (undo_steps.size()==undo_limit) {
+        // A later Clear can also leave an empty snapshot at the front.
+        if (busy()) submission->initial_draft_retained=false;
+        undo_steps.erase(undo_steps.begin());
+    }
     undo_steps.push_back(std::move(previous));
     redo_steps.clear();
 }
@@ -589,8 +593,10 @@ void Editor::finish_submission(Result value) {
         }
     }
     if (value.ok) {
+        const bool can_resume=saved.initial_draft_retained;
         submission.reset();
         if (history.size()>history_limit) history.pop_front();
+        if (!can_resume) return; // The initial empty draft is no longer reachable.
         if (!error && input.empty() && !can_undo()) {
             latest_large=true;
             result=std::move(value.text);

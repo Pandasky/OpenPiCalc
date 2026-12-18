@@ -1039,7 +1039,7 @@ void touch_digit(bool ready,const char* command) {
     if (cmd=="worker" || cmd=="simulate") {
         if (!ready) { puts("ERROR digit unavailable"); return; }
         worker_trial(cmd=="simulate");
-    } else if (cmd=="prepare") {
+    } else if (cmd=="prepare" || cmd=="prepare long" || cmd=="prepare error") {
         // Prepare an editable long question only. The user submits it via
         // the regular keyboard, with no simulation or special dispatch.
         if (!ready || digits.active() || sampler.active() || probe.active ||
@@ -1050,7 +1050,8 @@ void touch_digit(bool ready,const char* command) {
             return;
         }
         try {
-            editor.press("subst(expand((x+1)^256),x,1)");
+            if (cmd=="prepare") editor.press("subst(expand((x+1)^256),x,1)");
+            else editor.press(openpicalc::diagnostics::long_submission(cmd=="prepare error"));
             redraw_test_draft();
             puts("DIGIT prepared");
         } catch (const std::exception&) {
@@ -1212,6 +1213,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("M2EDIT fraction=4/115");
+        if (auto issue=openpicalc::diagnostics::check_submission_undo()) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("M2EDIT undo=8");
         if (auto issue=openpicalc::diagnostics::check_long_draft(screen.width(),view().paper_height())) {
             printf("ERROR M2EDIT %s\n",issue);
             return;

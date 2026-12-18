@@ -103,6 +103,7 @@ private:
         explicit Submission(Calculation&& expression) noexcept : item(std::move(expression)) {}
         Calculation item;
         bool active=true;
+        bool initial_draft_retained=true;
         std::string original, failure;
         std::vector<int> bars;
         std::bitset<limit> dots;

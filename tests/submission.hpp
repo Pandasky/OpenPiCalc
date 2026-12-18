@@ -94,9 +94,9 @@ void submission_checks() {
         const auto enter=portrait.key(5,4,keys.columns());
         const auto seven=portrait.key(2,0,keys.columns());
         auto sheet=[&] { return compose(ed,portrait.width,portrait.paper_height()); };
-        std::string tail;
-        for (int i=0;i<4;++i) tail+="+(subst(expand((x+1)^256),x,1))";
-        const std::string original="7"+tail, invalid="0/0"+tail;
+        const auto original=openpicalc::diagnostics::long_submission(false);
+        const auto invalid=openpicalc::diagnostics::long_submission(true);
+        check(original.size()==125 && invalid.size()==127,"long touch trials fit the editor limit");
         // 7 + 4 * 2^256, calculated independently of Giac.
         const char* expected="463168356949264781694283940034751631413079938662562256157830336031652518559751";
         ed.press(original);

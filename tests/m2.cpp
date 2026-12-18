@@ -1570,6 +1570,8 @@ int main() {
     recall_integrity_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");
     check(!openpicalc::diagnostics::check_fraction_undo(),"shared device check restores the denominator and computes 4/115");
+    const auto undo_issue=openpicalc::diagnostics::check_submission_undo();
+    check(!undo_issue,undo_issue ? undo_issue : "eight Undo steps distinguish the original draft from Clear");
     Editor direct_expand;
     type(direct_expand,"expand((x+2)^2)");
     direct_expand.press("Enter");

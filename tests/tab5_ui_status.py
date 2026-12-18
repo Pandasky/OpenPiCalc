@@ -129,6 +129,7 @@ with device:
             "POLYNOMIAL PASS",
             "M2EDIT expand=x^2-1",
             "M2EDIT fraction=4/115",
+            "M2EDIT undo=8",
             "DRAFTWRAP result=1",
             "HISTORY 100/32 PASS",
             "MODES SIM PASS",
