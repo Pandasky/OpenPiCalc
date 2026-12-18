@@ -52,17 +52,21 @@ def digit_session(dev, enabled):
             raise
 
 
-def digit_rows(dev, report):
+def digit_rows(dev, report=None):
+    """Without a workload report, read only completed rows from a failed control."""
     reply, _ = exchange(dev, ":digit read")
-    match = re.fullmatch(rb"DIGIT count=(\d{1,2}) pending=0 invalid=0", reply)
+    match = re.fullmatch(rb"DIGIT count=(\d{1,2}) pending=(\d{1,2}) invalid=0", reply)
     if not match:
-        raise RuntimeError("Invalid or unfinished digit timing report")
-    count = int(match[1])
-    if count > 32 or count != len(DIGITS) + report["entered"]:
-        raise RuntimeError("Digit timing count does not match the completed draft")
+        raise RuntimeError("Invalid digit timing report")
+    count, pending = map(int, match.groups())
+    if pending > count or count > 32:
+        raise RuntimeError("Invalid digit timing counts")
+    if report is not None:
+        if pending or count != len(DIGITS) + report["entered"]:
+            raise RuntimeError("Digit timing count does not match the completed draft")
+        load_end = len(DIGITS) + report["during_load"]
     rows = []
-    load_end = len(DIGITS) + report["during_load"]
-    for i in range(count):
+    for i in range(count - pending):
         reply, _ = exchange(dev, f":digit get {i}")
         row = DIGIT_ROW.fullmatch(reply)
         if not row or int(row[1]) != i:
@@ -72,7 +76,9 @@ def digit_rows(dev, report):
             raise RuntimeError(f"Inconsistent digit timing total at index {i}")
         # Position identifies the observation window. Only the board knows
         # whether it dispatched a press directly between two calculations.
-        phase = "idle" if i < len(DIGITS) else "load" if i < load_end else "late"
+        phase = "control_failed"
+        if report is not None:
+            phase = "idle" if i < len(DIGITS) else "load" if i < load_end else "late"
         rows.append(dict(i=i, phase=phase, path=row[2].decode(), **dict(zip(DIGIT_FIELDS, times))))
     return rows
 
@@ -88,6 +94,18 @@ def print_digit_rows(rows):
             values = [r[name] for r in group]
             stats.extend((f"median_{name}={median(values)}", f"max_{name}={max(values)}"))
         print("DIGIT_GROUP", f"phase={phase}", f"path={path}", f"n={len(group)}", *stats)
+
+
+def report_failed_control(dev, taps, entered):
+    # Capture before :digit stop clears the buffer. Keep the original failure
+    # even if the board has already invalidated or expired the diagnostics.
+    print(f"CONTROL_FAILED queries=0 observed_taps={taps} entered={entered}", flush=True)
+    try:
+        rows = digit_rows(dev)
+    except (RuntimeError, OSError):
+        print("CONTROL_FAILED timing unavailable", flush=True)
+        return
+    print_digit_rows(rows)
 
 
 def sample_counts(reply, capacity):
@@ -177,10 +195,14 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, qu
             time.sleep(0.04)
             first, draft = status()
             if not DIGITS.startswith(draft) or first - base != len(draft):
+                if digit_timing:
+                    report_failed_control(dev, first - base, len(draft))
                 raise RuntimeError("Control sequence was not exact; no calculations started")
             if draft == DIGITS:
                 break
         else:
+            if digit_timing and draft:
+                report_failed_control(dev, first - base, len(draft))
             raise RuntimeError("Timed out waiting for control sequence")
 
         if sample:

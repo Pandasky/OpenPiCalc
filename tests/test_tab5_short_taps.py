@@ -53,7 +53,8 @@ def timed(script):
 
 
 TIMING_READY = timed(supported(READY))
-TIMING_STARTED = TIMING_READY + [(":digit start", b"DIGIT ready")] + timed(supported(BASELINE[2:]))
+TIMING_ARMED = TIMING_READY + [(":digit start", b"DIGIT ready")]
+TIMING_STARTED = TIMING_ARMED + timed(supported(BASELINE[2:]))
 TIMING_STOP = (":digit stop", b"DIGIT off")
 
 
@@ -141,6 +142,38 @@ class ShortTapsTest(unittest.TestCase):
         self.rejected(TIMING_STARTED + [(t.EXPR, b"PRIVATE"), TIMING_STOP], digit_timing=True)
         # The default run accepts the extra field and sends no digit commands.
         self.simulate(timed(supported(BASELINE) + loaded(DIGITS)), require_delivery=True)
+
+    def test_incomplete_control_then_next_pass_keeps_only_submitted_rows(self):
+        partial = DIGITS[:-1]
+        presses = timed(supported([(":ui", status(partial)), (":ui", status(partial + "1"))]))
+        replies = measurements(8)
+        replies[0] = (":digit read", b"DIGIT count=9 pending=1 invalid=0")
+        message = self.rejected(TIMING_ARMED + presses + replies, digit_timing=True)
+        self.assertIn("no calculations started", message)
+        self.assertNotIn(t.EXPR, self.commands)
+        out = self.output.getvalue()
+        self.assertIn("CONTROL_FAILED queries=0 observed_taps=9 entered=9", out)
+        self.assertIn("DIGIT_GROUP phase=control_failed path=direct n=8 ", out)
+        self.assertNotIn(partial, out)
+        self.assertNotIn("phase=load", out)
+        self.assertNotIn("phase=idle", out)
+
+    def test_control_timeout_with_and_without_digits(self):
+        for draft in ("", DIGITS[:-1]):
+            with self.subTest(draft=draft):
+                prefix = TIMING_ARMED + timed(supported([(":ui", status(draft))]))
+                replies = measurements(len(draft)) if draft else [TIMING_STOP]
+                message = self.rejected(prefix + replies, seconds=0.05, digit_timing=True)
+                self.assertIn("Timed out", message)
+                self.assertEqual(self.output.getvalue().count("DIGIT i="), len(draft))
+
+    def test_bad_control_diagnostics_preserve_error_and_stop(self):
+        prefix = TIMING_ARMED + timed(supported([(":ui", status("2"))]))
+        for summary in (b"PRIVATE", b"DIGIT count=1 pending=2 invalid=0",
+                        b"DIGIT count=33 pending=0 invalid=0", b"DIGIT count=1 pending=0 invalid=1"):
+            message = self.rejected(prefix + [(":digit read", summary), TIMING_STOP], digit_timing=True)
+            self.assertIn("no calculations started", message)
+            self.assertIn("timing unavailable", self.output.getvalue())
 
     def test_digit_timing_phases_and_paths(self):
         script = TIMING_STARTED + timed(loaded(DIGITS[:-1], late="9")) + measurements(18)
