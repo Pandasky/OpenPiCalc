@@ -198,9 +198,11 @@ Tab5 的草稿、历史原式和答案超过可用宽度时自动换行。优先
 
 第一批固件 `afac707` 已由用户在 Tab5 点屏验收。混合除法调回后仍得 8/3，分母内撤掉空根号后可补 5 得 9/5，求导漏填变量时可直接补 x 得 2*x。随后用户在 Tab5 上复验修正版 `1c01b7c` 的两种调回方式。点历史答案 `2*x` 调入空草稿，显示 `2*x`，光标在 x 右侧。先输入 `1/` 再点同一答案，显示 `1/(2*x)`。两项均符合预期。
 
-空分子、分母、指数、根号和函数参数各有对应提示。有多个空位时先定位最靠前的一个。在嵌套函数内按 Next 先离开内层，回到外层参数；再按 Next 进入外层的下一格。Giac 返回 `undef` 时保留原草稿和光标，供手动修正。
+空分子、分母、指数、根号和函数参数各有对应提示。有多个空位时先定位最靠前的一个。在嵌套函数内按 Next 先离开内层，回到外层参数；再按 Next 进入外层的下一格。Giac 返回 `undef` 时，如果还没开始编辑下一题，工作表会恢复原草稿和光标。
 
-编辑器和排版在 `ui/`，串口与触屏在同一个任务中依次调用 `core/session.hpp`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
+上题还在计算时可以输入下一题。此时再按 Enter 会保留草稿，等上题结束后需再按一次才提交。上题报错时，原式和错误显示在新草稿上方。点失败原式或按 ↑ 可以调回修改，点 Undo 或按 Ctrl+Z 可以找回新草稿。
+
+编辑器和排版在 `ui/`。Tab5 的[工作表求值任务](docs/ARCHITECTURE.md#工作表提交和下一题草稿)和串口共用 `core/session.hpp` 中的会话。工作表求值期间，串口可读 `:ui` 和 `:timing read`，提交算式会收到 `ERROR calculation busy`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
 
 首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)
 

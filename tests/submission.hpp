@@ -81,6 +81,71 @@ void submission_checks() {
         check(ed.history.size()==3 && ed.history.back().input=="(3)/(5)" && ed.result=="3/5",
               "the next edit still corrects only the numerator");
     }
+    // Replay the long worksheet entry with a new draft, then edit the
+    // recalled first term to get a real Giac error near the input limit.
+    {
+        Editor ed;
+        Keyboard keys;
+        Toolbar bar;
+        InputRouter router{ed,keys,bar,true};
+        auto press=[&](Bounds box) {
+            return router.touch_down(portrait,box.x+box.w/2,box.y+box.h/2).update;
+        };
+        const auto enter=portrait.key(5,4,keys.columns());
+        const auto seven=portrait.key(2,0,keys.columns());
+        auto sheet=[&] { return compose(ed,portrait.width,portrait.paper_height()); };
+        std::string tail;
+        for (int i=0;i<4;++i) tail+="+(subst(expand((x+1)^256),x,1))";
+        const std::string original="7"+tail, invalid="0/0"+tail;
+        // 7 + 4 * 2^256, calculated independently of Giac.
+        const char* expected="463168356949264781694283940034751631413079938662562256157830336031652518559751";
+        ed.press(original);
+        check(press(enter)==Update::submit_exact,"long worksheet entry routes to exact submission");
+        auto first=ed.begin_submission(false);
+        check(first && *first==original && press(seven)==Update::relayout &&
+              press(enter)==Update::none && ed.busy() && ed.input=="7" && ed.cursor==1 &&
+              ed.history.empty(),"second Enter during a long submission leaves 7 unsubmitted");
+        ed.finish_submission(calculate(first));
+        check(!ed.busy() && ed.history.size()==1 && std::string_view(ed.history.back().input)==original &&
+              ed.history.back().answer==expected && ed.input=="7" && ed.cursor==1 &&
+              cas.evaluate("ans()").text==expected,"only the long answer commits while 7 stays editable");
+        check(press(enter)==Update::submit_exact,"only a fresh Enter submits the retained 7");
+        ed.finish_submission(calculate(ed.begin_submission(false)));
+        check(ed.history.size()==2 && ed.history.back().input=="7" && ed.result=="7" &&
+              ed.input.empty(),"fresh Enter adds exactly the second row");
+
+        const auto history=sheet();
+        const auto& expr=row(history,RowKind::expression);
+        check(router.tap(history,expr.x+2,expr.axis)==Update::repaint &&
+              router.tap(history,expr.x+2,expr.axis)==Update::relayout &&
+              ed.input==original,"two taps recall the long original without submitting it");
+        tap_digit_end(ed,'7');
+        ed.press("Del");
+        type(ed,"0/0");
+        check(ed.input==invalid && ed.cursor==3 && press(enter)==Update::submit_exact,
+              "replace the leading 7 with inline 0/0 and submit the edited long entry");
+        auto second=ed.begin_submission(false);
+        check(second && *second==invalid && press(seven)==Update::relayout && ed.busy(),
+              "start another draft before the long error is delivered");
+        ed.finish_submission(calculate(second));
+        const auto failed=sheet();
+        const auto& source=row(failed,RowKind::submitted);
+        const auto& warning=row(failed,RowKind::progress);
+        check(!ed.busy() && ed.staged() && std::string_view(ed.staged()->input)==invalid &&
+              ed.submission_message()=="undef" && !ed.error && ed.input=="7" && ed.cursor==1 &&
+              ed.history.size()==2 && cas.evaluate("ans()").text=="7" &&
+              source.math.rows.size()>1 && source.bottom<=warning.top &&
+              warning.bottom<=row(failed,RowKind::draft).top,
+              "wrapped failure stays above 7 without replacing the last good answer");
+        const auto& last=source.math.rows.back();
+        const int y=source.axis+(last.top+last.bottom)/2;
+        check(y>=0 && y<portrait.paper_height() &&
+              router.tap(failed,source.x+last.x+2,y)==Update::relayout &&
+              !ed.staged() && ed.input==invalid && ed.cursor==3 && ed.error && ed.result=="undef",
+              "tap the last wrapped line to recover the entire failed edit and its caret");
+        check(press(portrait.tab(3))==Update::relayout && ed.input=="7" && ed.cursor==1 &&
+              !ed.error && ed.history.size()==2,"touch Undo recovers the pending 7 without a new row");
+    }
     for (auto view:{portrait,wide}) {
         Editor ed;
         Keyboard keys;
