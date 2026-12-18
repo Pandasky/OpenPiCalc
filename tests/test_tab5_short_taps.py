@@ -58,6 +58,19 @@ TIMING_STARTED = TIMING_ARMED + timed(supported(BASELINE[2:]))
 TIMING_STOP = (":digit stop", b"DIGIT off")
 
 
+def worker_reply(elapsed=190000, overlap=0, free=51000):
+    return f"WORKER elapsed_us={elapsed} overlap={overlap} stack_free={free} result=".encode() + ANSWER
+
+
+def worker_trial(entered=DIGITS, queries=32, overlap=True):
+    workload = timed(loaded(entered, queries=queries))
+    for i in range(queries):
+        # loaded() adds a digit on every third step after step zero.
+        submitted = int(overlap and i % 3 == 0 and 0 < i <= 3 * len(entered))
+        workload[2 * i] = (":digit worker", worker_reply(190000 + i, submitted, 51000 - i))
+    return TIMING_STARTED + workload + measurements(9 + len(entered))
+
+
 def measurements(count):
     replies = [(":digit read", f"DIGIT count={count} pending=0 invalid=0".encode())]
     for i in range(count):
@@ -89,8 +102,9 @@ class ShortTapsTest(unittest.TestCase):
                 self.assertIn(0.3, self.delays)
                 sleep(start_delay)
             self.assertEqual(command, expected)
-            sleep(0.24 if command == t.EXPR else 0.02)
-            return reply, 240000 if command == t.EXPR else 20000
+            long_query = command in (t.EXPR, ":digit worker")
+            sleep(0.24 if long_query else 0.02)
+            return reply, 240000 if long_query else 20000
 
         self.output = io.StringIO()
         with patch.object(t, "exchange", exchange), patch.object(t.time, "sleep", sleep), \
@@ -204,6 +218,56 @@ class ShortTapsTest(unittest.TestCase):
             self.assertNotIn(DIGITS, out)
             self.assertNotIn("input=", out)
             self.assertEqual(self.commands[-1], ":digit stop")
+
+    def test_worker_requires_digit_timing_before_any_access(self):
+        with self.assertRaisesRegex(ValueError, "requires digit timing"):
+            self.simulate([], worker=True)
+        self.assertEqual(self.commands, [])
+        with patch("sys.stderr", new=io.StringIO()) as err, self.assertRaises(SystemExit):
+            self.simulate([], cli=["--worker"])
+        self.assertIn("--worker requires --digit-timing", err.getvalue())
+        self.assertEqual(self.commands, [])
+
+    def test_worker_measures_board_time_separately_from_round_trip(self):
+        report = self.simulate(worker_trial(), worker=True, digit_timing=True)
+        self.assertTrue(report["delivery_passed"])
+        self.assertEqual(report["worker_median_us"], 190015.5)
+        self.assertEqual(report["worker_overlap"], 9)
+        self.assertEqual(report["worker_overlap_by_query"], {i: 1 for i in range(4, 29, 3)})
+        self.assertEqual(report["worker_stack_free_min"], 50969)
+        self.assertEqual(report["median_rtt_us"], 240000)
+        self.assertNotIn(t.EXPR, self.commands)
+        self.simulate(worker_trial(queries=64), cli=["--digit-timing", "--worker", "--queries", "64"])
+        self.assertEqual(self.commands.count(":digit worker"), 64)
+        self.assertEqual(self.commands[-1], ":digit stop")
+        output = self.output.getvalue()
+        self.assertIn("worker_overlap=9", output)
+        self.assertIn("PASS delivery", output)
+        self.assertNotIn(DIGITS, output)
+        self.assertNotIn(ANSWER.decode(), output)
+
+    def test_worker_requires_both_exact_delivery_and_overlap(self):
+        for entered, overlap in [(DIGITS, False), ("213456789", True), ("12345678", True)]:
+            report = self.simulate(worker_trial(entered, overlap=overlap), worker=True, digit_timing=True)
+            self.assertFalse(report["delivery_passed"])
+            self.assertEqual(self.commands[-1], ":digit stop")
+        with self.assertRaisesRegex(SystemExit, "no digit sampled"):
+            self.simulate(worker_trial(overlap=False), cli=["--worker", "--digit-timing"])
+        self.assertNotIn("PASS delivery", self.output.getvalue())
+        self.assertEqual(self.commands[-1], ":digit stop")
+
+    def test_worker_rejects_invalid_measurements_and_wrong_answers(self):
+        self.assertEqual(t.worker_measurement(worker_reply(1, 32, 65536)), (1, 32, 65536))
+        for reply in (worker_reply(elapsed=0), worker_reply(overlap=33), worker_reply(free=0),
+                      worker_reply(free=65537), worker_reply()[:-1], worker_reply() + b" PRIVATE",
+                      worker_reply(overlap=-1), b"PRIVATE", ANSWER):
+            self.rejected(TIMING_STARTED + [(":digit worker", reply), TIMING_STOP],
+                          worker=True, digit_timing=True)
+
+    def test_worker_rejects_overlap_without_new_digit(self):
+        unchanged = timed(supported([(":ui", status(DIGITS, tick=4))]))
+        script = TIMING_STARTED + [(":digit worker", worker_reply(overlap=1))] + unchanged + [TIMING_STOP]
+        self.assertIn("overlap exceeds", self.rejected(script, worker=True, digit_timing=True))
 
     def test_invalid_digit_summaries_stop_before_get(self):
         prefix = TIMING_STARTED + timed(loaded(DIGITS))

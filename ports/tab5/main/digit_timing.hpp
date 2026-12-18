@@ -24,6 +24,15 @@ public:
     const Row* get(unsigned i) const {
         return recording() && i<complete ? &rows[i] : nullptr;
     }
+    // A digit seen between two serial replies may have been processed in
+    // the gap. Count only edits measured entirely inside this evaluation.
+    unsigned during(int64_t start,int64_t end) const {
+        if (!recording()) return 0;
+        unsigned n=0;
+        for (unsigned i=0;i<complete;++i)
+            if (start<origin+rows[i].sampled && origin+rows[i].submitted<end) ++n;
+        return n;
+    }
     void start(Clock timer) {
         stop();
         clock=timer;

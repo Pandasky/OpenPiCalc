@@ -17,6 +17,7 @@ DIGITS = b"123456789"
 REPEATED = b"177234568"
 EXPR = "subst(expand((x+1)^256),x,1)"
 ANSWER = str(1 << 256).encode()
+WORKER = re.compile(rb"WORKER elapsed_us=(\d{1,20}) overlap=(\d{1,2}) stack_free=(\d{1,5}) result=" + ANSWER)
 STATUS = re.compile(
     rb"M2 720x1280 touch=attached taps=(\d+) page=\[123 \+ -\] input=\[([0-9]*)\] "
     rb"result=\[.*?\] history=(\d+) latest=\w+ pages=3 refresh=(\d+) frames=(\d+) "
@@ -135,7 +136,10 @@ def stop_sampling(dev):
         raise RuntimeError("Could not confirm sampling stopped")
 
 
-def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, queries=32, digit_timing=False):
+def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, queries=32, digit_timing=False,
+        worker=False):
+    if worker and not digit_timing:
+        raise ValueError("Worker trial requires digit timing")
     if digit_timing and sample:
         raise ValueError("Digit timing and sampling are mutually exclusive")
     if queries not in (32, 64):
@@ -208,7 +212,7 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, qu
         if sample:
             report = sampled_workload(dev, status, first, expected, capacity, queries)
         else:
-            report = workload(dev, status, first, expected, queries)
+            report = workload(dev, status, first, expected, queries, worker=worker)
         if digit_timing:
             report["digit_timings"] = digit_rows(dev, report)
     if require_delivery or digit_timing:
@@ -216,6 +220,7 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, qu
             report["observed_taps"] == report["entered"] == report["during_load"] == len(expected)
             and report["matched"]
             and (not sample or report["captured_9_pairs"])
+            and (not worker or report["worker_overlap"] > 0)
         )
     return report
 
@@ -248,21 +253,45 @@ def sampled_workload(dev, status, first, expected, capacity, queries):
     return report
 
 
-def workload(dev, status, first, expected, queries):
+def worker_measurement(reply):
+    # Only accept the fixed expansion's exact result. Never echo the reply.
+    match = WORKER.fullmatch(reply)
+    if not match:
+        raise RuntimeError("Unexpected worker report or expansion result")
+    elapsed, overlap, stack_free = map(int, match.groups())
+    if not elapsed or overlap > 32 or not 1 <= stack_free <= 65536:
+        raise RuntimeError("Invalid worker measurements")
+    return elapsed, overlap, stack_free
+
+
+def workload(dev, status, first, expected, queries, worker=False):
     # A normal serial request works while there is a draft. The firmware's
     # automated timing fixtures require an empty sheet and must not be used here.
     print(f"CONTROL 9/9. Starting serial workload ({queries} queries).", flush=True)
     durations = []
+    worker_times, stack_samples = [], []
+    overlaps = {}
     # Record only the first status poll showing each additional position.
     # These are query numbers, not finger or display timestamps.
     seen_after = []
     for number in range(1, queries + 1):
-        reply, rtt_us = exchange(dev, EXPR)
-        if reply != ANSWER:
+        reply, rtt_us = exchange(dev, ":digit worker" if worker else EXPR)
+        if worker:
+            elapsed, overlap, stack_free = worker_measurement(reply)
+            worker_times.append(elapsed)
+            stack_samples.append(stack_free)
+        elif reply != ANSWER:
             raise RuntimeError("Unexpected expansion result")
         durations.append(rtt_us)
         _, draft = status()
         added = len(draft) - len(DIGITS) - len(seen_after)
+        if worker:
+            # A digit sampled and submitted in this calculation must also be
+            # newly visible in the draft at this poll. Never count it twice.
+            if overlap > added:
+                raise RuntimeError("Worker overlap exceeds newly observed digits")
+            if overlap:
+                overlaps[number] = overlap
         seen_after.extend([number] * added)
     during_load = len(seen_after)
     time.sleep(0.7)
@@ -272,12 +301,17 @@ def workload(dev, status, first, expected, queries):
     common = sum((Counter(after) & Counter(expected)).values())
     order = b"0123456789" if expected == DIGITS else expected
     ranks = [order.find(digit) for digit in after]
-    return dict(observed_taps=taps - first, entered=len(after), matched=after == expected,
-                during_load=during_load, missing_digits=len(expected) - common,
-                extra_digits=len(after) - common, in_order=-1 not in ranks and ranks == sorted(ranks),
-                queries=len(durations), digits_after_32=sum(n <= 32 for n in seen_after),
-                draft_seen_after_query=tuple(seen_after),
-                median_rtt_us=median(durations), max_rtt_us=max(durations))
+    report = dict(observed_taps=taps - first, entered=len(after), matched=after == expected,
+                  during_load=during_load, missing_digits=len(expected) - common,
+                  extra_digits=len(after) - common, in_order=-1 not in ranks and ranks == sorted(ranks),
+                  queries=len(durations), digits_after_32=sum(n <= 32 for n in seen_after),
+                  draft_seen_after_query=tuple(seen_after),
+                  median_rtt_us=median(durations), max_rtt_us=max(durations))
+    if worker:
+        report.update(worker_overlap=sum(overlaps.values()), worker_overlap_by_query=overlaps,
+                      worker_stack_free_min=min(stack_samples),
+                      worker_median_us=median(worker_times))
+    return report
 
 
 def main():
@@ -291,11 +325,15 @@ def main():
                              help="Also count independent touch transitions during the second sequence")
     diagnostics.add_argument("--digit-timing", action="store_true",
                              help="Measure each digit through frame submission and require correct delivery")
+    parser.add_argument("--worker", action="store_true",
+                        help="With --digit-timing, require a digit sampled and submitted during worker evaluation")
     parser.add_argument("--require-delivery", action="store_true",
                         help="Require delivery=1 and fail unless all nine digits arrive in order during load")
     parser.add_argument("--repeat", action="store_true",
                         help="Use 177234568 for the second sequence, including two consecutive 7 taps")
     args = parser.parse_args()
+    if args.worker and not args.digit_timing:
+        parser.error("--worker requires --digit-timing")
     if args.seconds <= 0:
         parser.error("Wait time must be positive")
     dev = serial.Serial(baudrate=115200, timeout=0.25, write_timeout=3)
@@ -305,7 +343,7 @@ def main():
         with dev:
             dev.reset_input_buffer()
             stats = run(dev, args.seconds, args.sample, args.require_delivery, args.repeat, args.queries,
-                        args.digit_timing)
+                        args.digit_timing, worker=args.worker)
     except (OSError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from None
     if args.digit_timing:
@@ -318,6 +356,8 @@ def main():
     print("Confirm the second sequence was attempted before the load ended. "
           "Counters cannot establish when a finger first touched the glass.")
     if args.require_delivery or args.digit_timing:
+        if args.worker and not stats["worker_overlap"]:
+            raise SystemExit("FAIL no digit sampled and submitted during worker evaluation")
         if not stats["delivery_passed"]:
             raise SystemExit("FAIL delivery checks")
         print("PASS delivery checks")

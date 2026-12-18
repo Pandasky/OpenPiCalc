@@ -6,6 +6,7 @@
 #include "response_probe.hpp"
 #include "touch_sampler.hpp"
 #include "digit_delivery.hpp"
+#include "worker_probe.hpp"
 #include "caret_blink.hpp"
 #include "memory_workload.hpp"
 #include "memory_checks.hpp"
@@ -419,7 +420,7 @@ void draw_panel(Session::Angle unit) {
         }
     }
 }
-bool present() {
+bool present(const Session::Angle* snapshot=nullptr) {
     const int64_t start=esp_timer_get_time();
     const bool show_caret=!toolbar.open() && blink.visible(start);
     if (!dirty && (!caret_in_view || submitted_caret_on==show_caret)) return false;
@@ -437,7 +438,9 @@ bool present() {
         page.ink_bounds.reserve(sheet.lines.size()*2);
         dpi->setDrawBuffer(buffers[index]);
         in_view=paint_worksheet(page,show_caret);
-        const auto unit=Session::current().angle();
+        // Reading the live angle also enters Giac. The worker owns Session
+        // exclusively from job launch until the completion signal.
+        const auto unit=snapshot ? *snapshot : Session::current().angle();
         const bool enabled=!toolbar.open() && !recovery.missing() && editor.can_approximate();
         if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
             page.approx_available!=enabled)
@@ -471,7 +474,8 @@ bool present() {
         page.initialized=false;
         page.current=false;
         digits.invalidate();
-        printf("ERROR DPI page submit %s\n",esp_err_to_name(error));
+        // The worker trial sends one error after the session handoff.
+        if (!snapshot) printf("ERROR DPI page submit %s\n",esp_err_to_name(error));
         return false;
     }
     // Timestamp the successful driver handoff, not a physical scanout.
@@ -884,11 +888,113 @@ bool measure_ui_stage(const char* name,Operation operation) {
 }
 }
 
+namespace {
+// Only a digit may enter the router while the worker owns Session. In
+// particular, do not poll the dock, submit, open menus or toggle the angle.
+void worker_digit(std::string_view key,int64_t sampled) {
+    if (!openpicalc::tab5::digit_key(key)) {
+        wait_release=true;
+        digits.invalidate();
+        return;
+    }
+    blink.restart(sampled);
+    const auto edit=[&] { return router.dispatch(key,false); };
+    apply_update(digits.dispatch(sampled,false,edit));
+    if (editor.error) digits.invalidate();
+    digits.layout_done();
+}
+
+void worker_trial(bool simulate) {
+    static openpicalc::diagnostics::WorkerProbe job;
+    if (!screen.touch() || sampler.active() || probe.active || timing_index>=0 ||
+        wait_release || recovery.missing() || recovery.pending() ||
+        !openpicalc::tab5::numeric_draft(router,view()) ||
+        editor.input.find_first_not_of("0123456789")!=std::string::npos ||
+        (simulate ? (digits.active() || held || !editor.input.empty() ||
+                     !editor.history.empty() || !editor.result.empty() ||
+                     editor.can_undo() || editor.can_redo()) : !digits.recording())) {
+        puts("ERROR worker needs idle numeric test mode");
+        return;
+    }
+    const auto angle=Session::current().angle();
+    if (!job.start()) {
+        puts("ERROR worker unavailable");
+        return;
+    }
+
+    const auto inject_at=esp_timer_get_time()+40000;
+    if (simulate) {
+        saved_sheet=std::move(sheet);
+        digits.start(esp_timer_get_time);
+    }
+    // A single serial command owns the whole transaction. No further command
+    // can run until the worker has released the session, even on a UI fault.
+    while (!job.finished(1)) {
+        if (!digits.recording()) continue;
+        try {
+            int x=0,y=0;
+            const bool down=screen.getTouch(&x,&y)>0;
+            const auto now=esp_timer_get_time();
+            if (simulate) {
+                if (down) digits.invalidate();
+                else if (!digits.count() && now>=inject_at) worker_digit("7",now);
+            } else {
+                if (down && !held) {
+                    ++taps;
+                    previous_x=press_x=x;
+                    previous_y=press_y=y;
+                    drag=Drag::none;
+                    worker_digit(keys.hit(view(),x,y),now);
+                }
+                held=down;
+            }
+            if (digits.pending() && digits.recording()) present(&angle);
+        } catch (...) {
+            digits.invalidate();
+            screen.clearClipRect();
+            for (auto& page:pages) page=PageState{};
+            dirty=true;
+            if (!simulate) {
+                sheet=Worksheet{};
+                recovery.fail();
+                wait_release=true;
+            }
+        }
+    }
+
+    const auto overlap=digits.during(job.started,job.ended);
+    bool ok=digits.recording() && job.answer[0] && job.ended>job.started;
+    if (simulate) {
+        const auto* row=digits.get(0);
+        ok=ok && overlap==1 && editor.input=="7" && row;
+        const unsigned input_us=row ? row->submitted-row->sampled : 0;
+        digits.stop();
+        editor.reset_draft();
+        sheet=std::move(saved_sheet);
+        scroll=0;
+        retained=false;
+        dirty=true;
+        wait_release=true;
+        if (ok) printf("SIM input_us=%u ",input_us);
+    }
+    if (!ok) {
+        digits.invalidate();
+        puts("ERROR worker trial failed");
+        return;
+    }
+    printf("WORKER elapsed_us=%lld overlap=%u stack_free=%u result=%s\n",
+           static_cast<long long>(job.ended-job.started),overlap,job.stack_free,job.answer);
+}
+}
+
 bool touch_digit_timing() { return digits.active(); }
 
 void touch_digit(bool ready,const char* command) {
     const std::string_view cmd=command;
-    if (cmd=="start") {
+    if (cmd=="worker" || cmd=="simulate") {
+        if (!ready) { puts("ERROR digit unavailable"); return; }
+        worker_trial(cmd=="simulate");
+    } else if (cmd=="start") {
         if (!ready || !screen.touch()) { puts("ERROR digit unavailable"); return; }
         if (digits.active() || sampler.active() || probe.active || timing_index>=0 ||
             held || wait_release || recovery.missing() || recovery.pending() ||

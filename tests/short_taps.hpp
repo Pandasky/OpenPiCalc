@@ -220,7 +220,13 @@ void timing_checks() {
     check(timing.count()==3 && timing.pending()==3 && !timing.get(1),
           "digit timing - one direct and two queued edits can await a shared page");
     trace_now=base+307000;
+    check(!timing.during(base,base+400000),"digit overlap - exclude pending rows");
     timing.submitted();
+    check(timing.during(base,base+307001)==3 &&
+          timing.during(base+115,base+307001)==1 &&
+          !timing.during(base,base+307000) &&
+          !timing.during(base+307001,base+400000),
+          "digit overlap - require both sample and frame strictly inside evaluation");
     const auto* a=timing.get(0);
     const auto* b=timing.get(1);
     const auto* c=timing.get(2);
@@ -239,7 +245,8 @@ void timing_checks() {
     timing.dispatch(trace_now,false,press);
     timing.invalidate();
     timing.submitted();
-    check(timing.invalid() && !timing.get(0) && !timing.get(3),
+    check(timing.invalid() && !timing.get(0) && !timing.get(3) &&
+          !timing.during(base,base+400000),
           "digit timing - failed layout or a superseding command invalidates the trace");
     timing.stop();
     check(!timing.active() && !timing.count() && !timing.pending() && !timing.get(0),
