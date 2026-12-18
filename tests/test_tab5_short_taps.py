@@ -80,7 +80,7 @@ class ShortTapsTest(unittest.TestCase):
                 device.__enter__.return_value = device
                 with patch.object(t.serial, "Serial", return_value=device), patch("sys.argv", ["test", "PORT", *cli]):
                     report = t.main()
-        self.assertIsNone(next(replies, None), "Did not finish all 32 pairs and final status")
+        self.assertIsNone(next(replies, None), "Did not finish the workload and final status")
         return report
 
     def rejected(self, script, seconds=120, sample=False, start_delay=0):
@@ -144,6 +144,30 @@ class ShortTapsTest(unittest.TestCase):
             script = delivery(STARTED + loaded(entered) + [(":sample read", counts), STOP])
             report = self.simulate(script, sample=True, require_delivery=True)
             self.assertIs(report["delivery_passed"], passed)
+
+    def test_repeat_partial_window_and_extended_window(self):
+        # The two sevens appear in consecutive polls. Four more taps arrive
+        # only after the standard 32-query window.
+        positions = (14, 22, 23, 31, 32, 35, 39, 39, 44)
+        for count in (32, 64):
+            script = []
+            for query in range(1, count + 1):
+                n = sum(x <= query for x in positions)
+                draft = DIGITS + "177234568"[:n]
+                script.extend([(t.EXPR, ANSWER), (":ui", status(draft, tick=query+4))])
+            counts = COUNTS.replace(b"downs=9 ups=9", f"downs={n} ups={n}".encode())
+            script.extend([(":ui", status(draft, tick=count+5)), (":sample read", counts), STOP])
+            report = self.simulate(delivery(STARTED + supported(script)), require_delivery=True,
+                                   sample=True, repeat=True, queries=count)
+            self.assertEqual(report["queries"], count)
+            self.assertEqual(report["digits_after_32"], 5)
+            self.assertEqual(report["draft_seen_after_query"], positions[:n])
+            self.assertIs(report["delivery_passed"], count == 64)
+
+    def test_invalid_workload_is_rejected_before_io(self):
+        with self.assertRaises(ValueError):
+            self.simulate([], queries=0)
+        self.assertEqual(self.commands, [])
 
     def test_sampler_limit_matches_firmware(self):
         for peak in (16, 33):

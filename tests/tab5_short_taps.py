@@ -1,4 +1,4 @@
-"""Observe two nine-digit touch sequences on Tab5. The second runs during 32 serial
+"""Observe two nine-digit touch sequences on Tab5. The second runs during 32 or 64 serial
 calculations that replace Giac's 32-entry history. Use a disposable session.
 """
 import argparse
@@ -52,7 +52,9 @@ def stop_sampling(dev):
         raise RuntimeError("Could not confirm sampling stopped")
 
 
-def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False):
+def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, queries=32):
+    if queries not in (32, 64):
+        raise ValueError("Use 32 queries for the standard trial or 64 for the extended trial")
     counters = None
     previous = b""
     capacity = None
@@ -107,9 +109,9 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False):
         raise RuntimeError("Timed out waiting for control sequence")
 
     if sample:
-        report = sampled_workload(dev, status, first, expected, capacity)
+        report = sampled_workload(dev, status, first, expected, capacity, queries)
     else:
-        report = workload(dev, status, first, expected)
+        report = workload(dev, status, first, expected, queries)
     if require_delivery:
         report["delivery_passed"] = (
             report["observed_taps"] == report["entered"] == report["during_load"] == len(expected)
@@ -119,7 +121,7 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False):
     return report
 
 
-def sampled_workload(dev, status, first, expected, capacity):
+def sampled_workload(dev, status, first, expected, capacity, queries):
     # The first nine presses must have ended before the independent sampler starts.
     control_end = time.monotonic()
     time.sleep(0.3)
@@ -135,7 +137,7 @@ def sampled_workload(dev, status, first, expected, capacity):
     try:
         if time.monotonic() - control_end >= 1:
             raise RuntimeError("Sampling started too late. Repeat with the device idle")
-        report = workload(dev, status, first, expected)
+        report = workload(dev, status, first, expected, queries)
         report.update(sample_counts(exchange(dev, ":sample read")[0], capacity))
     except BaseException as failure:
         try:
@@ -147,18 +149,23 @@ def sampled_workload(dev, status, first, expected, capacity):
     return report
 
 
-def workload(dev, status, first, expected):
+def workload(dev, status, first, expected, queries):
     # A normal serial request works while there is a draft. The firmware's
     # automated timing fixtures require an empty sheet and must not be used here.
-    print("CONTROL 9/9. Starting serial workload.", flush=True)
+    print(f"CONTROL 9/9. Starting serial workload ({queries} queries).", flush=True)
     durations = []
-    for _ in range(32):
+    # Record only the first status poll showing each additional position.
+    # These are query numbers, not finger or display timestamps.
+    seen_after = []
+    for number in range(1, queries + 1):
         reply, rtt_us = exchange(dev, EXPR)
         if reply != ANSWER:
             raise RuntimeError("Unexpected expansion result")
         durations.append(rtt_us)
         _, draft = status()
-    during_load = len(draft) - len(DIGITS)
+        added = len(draft) - len(DIGITS) - len(seen_after)
+        seen_after.extend([number] * added)
+    during_load = len(seen_after)
     time.sleep(0.7)
     taps, draft = status()
     after = draft[len(DIGITS):]
@@ -169,7 +176,8 @@ def workload(dev, status, first, expected):
     return dict(observed_taps=taps - first, entered=len(after), matched=after == expected,
                 during_load=during_load, missing_digits=len(expected) - common,
                 extra_digits=len(after) - common, in_order=-1 not in ranks and ranks == sorted(ranks),
-                queries=len(durations),
+                queries=len(durations), digits_after_32=sum(n <= 32 for n in seen_after),
+                draft_seen_after_query=tuple(seen_after),
                 median_rtt_us=median(durations), max_rtt_us=max(durations))
 
 
@@ -177,6 +185,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port")
     parser.add_argument("--seconds", type=int, default=120, help="Wait for first nine digits")
+    parser.add_argument("--queries", type=int, choices=(32, 64), default=32,
+                        help="Run 32 calculations or a separate extended trial of 64")
     parser.add_argument("--sample", action="store_true",
                         help="Also count independent touch transitions during the second sequence")
     parser.add_argument("--require-delivery", action="store_true",
@@ -192,7 +202,7 @@ def main():
     try:
         with dev:
             dev.reset_input_buffer()
-            stats = run(dev, args.seconds, args.sample, args.require_delivery, args.repeat)
+            stats = run(dev, args.seconds, args.sample, args.require_delivery, args.repeat, args.queries)
     except (OSError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from None
     if args.sample:
