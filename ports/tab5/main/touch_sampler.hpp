@@ -19,7 +19,7 @@ public:
     bool observing() const { return running && deadline!=0; }
     bool expired() const { return observing() && esp_timer_get_time()>=deadline; }
 
-    bool start(lgfx::ITouch* source,bool held,bool observe=false) {
+    bool start(lgfx::ITouch* source,bool held,bool observe=false,bool measure=false) {
         if (running || !source) return false;
         if (!created) {
             start_signal=xSemaphoreCreateBinaryStatic(&storage[0]);
@@ -33,6 +33,7 @@ public:
         }
         controller=source;
         contacts.reset(held);
+        timestamp=measure;
         latest={};
         deadline=observe ? esp_timer_get_time()+30000000 : 0;
         running=true;
@@ -76,8 +77,11 @@ private:
                 lgfx::touch_point_t point{};
                 const auto now=esp_timer_get_time();
                 const bool down=self.controller->getTouchRaw(&point,1)>0;
+                // Preserve the original start-to-start scan gap. A digit's
+                // timing begins only after the controller has returned it.
+                const auto sampled=self.timestamp && down ? esp_timer_get_time() : 0;
                 portENTER_CRITICAL(&self.lock);
-                self.contacts.scan(now,down,point.x,point.y);
+                self.contacts.scan(now,down,point.x,point.y,sampled);
                 self.latest=point;
                 portEXIT_CRITICAL(&self.lock);
                 if (xSemaphoreTake(self.cancel,period ? period : 1)==pdTRUE) break;
@@ -91,7 +95,7 @@ private:
     SemaphoreHandle_t start_signal=nullptr, cancel=nullptr, finished=nullptr;
     lgfx::ITouch* controller=nullptr;
     int64_t deadline=0;
-    bool running=false, created=false;
+    bool running=false, created=false, timestamp=false;
     diagnostics::ContactProbe contacts;
     lgfx::touch_point_t latest{};
 };

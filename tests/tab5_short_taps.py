@@ -3,6 +3,7 @@ calculations that replace Giac's 32-entry history. Use a disposable session.
 """
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import re
 from statistics import median
 import time
@@ -19,10 +20,74 @@ ANSWER = str(1 << 256).encode()
 STATUS = re.compile(
     rb"M2 720x1280 touch=attached taps=(\d+) page=\[123 \+ -\] input=\[([0-9]*)\] "
     rb"result=\[.*?\] history=(\d+) latest=\w+ pages=3 refresh=(\d+) frames=(\d+) "
-    rb".* keyboard=touch angle=RAD (delivery=1 )?(sampling=1 )?history_setup=1 timing=1"
+    rb".* keyboard=touch angle=RAD (digit_timing=1 )?(delivery=1 )?(sampling=1 )?history_setup=1 timing=1"
 )
 SAMPLE_FIELDS = ("scans", "downs", "ups", "peak", "overflow", "gap_us", "down")
 SAMPLE = re.compile(b"SAMPLE" + b"".join(b" " + name.encode() + rb"=(\d{1,20})" for name in SAMPLE_FIELDS))
+DIGIT_FIELDS = ("wait_us", "edit_us", "layout_us", "frame_us", "total_us")
+DIGIT_ROW = re.compile(rb"DIGIT i=(\d{1,2}) path=(direct|queued)" +
+                       b"".join(b" " + k.encode() + rb"=(\d{1,20})" for k in DIGIT_FIELDS))
+
+
+@contextmanager
+def digit_session(dev, enabled):
+    if not enabled:
+        yield
+        return
+    if exchange(dev, ":digit start")[0] != b"DIGIT ready":
+        raise RuntimeError("Digit timing did not start")
+    failure = None
+    try:
+        yield
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        try:
+            if exchange(dev, ":digit stop")[0] != b"DIGIT off":
+                raise RuntimeError("Could not confirm digit timing stopped")
+        except (OSError, RuntimeError) as cleanup:
+            if failure is not None:
+                raise RuntimeError(f"{failure}. Cleanup also failed: {cleanup}") from failure
+            raise
+
+
+def digit_rows(dev, report):
+    reply, _ = exchange(dev, ":digit read")
+    match = re.fullmatch(rb"DIGIT count=(\d{1,2}) pending=0 invalid=0", reply)
+    if not match:
+        raise RuntimeError("Invalid or unfinished digit timing report")
+    count = int(match[1])
+    if count > 32 or count != len(DIGITS) + report["entered"]:
+        raise RuntimeError("Digit timing count does not match the completed draft")
+    rows = []
+    load_end = len(DIGITS) + report["during_load"]
+    for i in range(count):
+        reply, _ = exchange(dev, f":digit get {i}")
+        row = DIGIT_ROW.fullmatch(reply)
+        if not row or int(row[1]) != i:
+            raise RuntimeError(f"Invalid digit timing row at index {i}")
+        times = list(map(int, row.groups()[2:]))
+        if sum(times[:-1]) != times[-1] or times[-1] >= 1200 * 1_000_000:
+            raise RuntimeError(f"Inconsistent digit timing total at index {i}")
+        # Position identifies the observation window. Only the board knows
+        # whether it dispatched a press directly between two calculations.
+        phase = "idle" if i < len(DIGITS) else "load" if i < load_end else "late"
+        rows.append(dict(i=i, phase=phase, path=row[2].decode(), **dict(zip(DIGIT_FIELDS, times))))
+    return rows
+
+
+def print_digit_rows(rows):
+    groups = {}
+    for row in rows:
+        print("DIGIT", *(f"{k}={v}" for k, v in row.items()))
+        groups.setdefault((row["phase"], row["path"]), []).append(row)
+    for (phase, path), group in groups.items():
+        stats = []
+        for name in DIGIT_FIELDS:
+            values = [r[name] for r in group]
+            stats.extend((f"median_{name}={median(values)}", f"max_{name}={max(values)}"))
+        print("DIGIT_GROUP", f"phase={phase}", f"path={path}", f"n={len(group)}", *stats)
 
 
 def sample_counts(reply, capacity):
@@ -52,7 +117,9 @@ def stop_sampling(dev):
         raise RuntimeError("Could not confirm sampling stopped")
 
 
-def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, queries=32):
+def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, queries=32, digit_timing=False):
+    if digit_timing and sample:
+        raise ValueError("Digit timing and sampling are mutually exclusive")
     if queries not in (32, 64):
         raise ValueError("Use 32 queries for the standard trial or 64 for the extended trial")
     counters = None
@@ -65,7 +132,9 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, qu
         match = STATUS.fullmatch(reply)
         if not match:
             raise RuntimeError("Need portrait numeric keys, radians and a digit-only test draft")
-        taps, draft, history, refresh, frames, delivery, supported = match.groups()
+        taps, draft, history, refresh, frames, timed, delivery, supported = match.groups()
+        if digit_timing and not (timed and delivery and supported):
+            raise RuntimeError("Firmware does not advertise digit_timing=1 with delivery and sampling")
         if require_delivery and not delivery:
             raise RuntimeError("Firmware does not advertise delivery=1")
         if sample and not supported:
@@ -91,28 +160,36 @@ def run(dev, seconds=120, sample=False, require_delivery=False, repeat=False, qu
         raise RuntimeError("Another sampling session is active")
     if timing != b"TIMING off":
         raise RuntimeError("Another timing measurement is active")
-    pause = ("lift your finger, wait at least one second and for the workload to start"
-             if sample else "pause one second")
-    expected = REPEATED if repeat else DIGITS
-    second = "177234568 (tap 7 twice)" if repeat else "123456789 again"
-    print(f"READY. Tap 123456789 once, {pause}, then tap {second}. "
-          "No Enter or corrections.", flush=True)
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        time.sleep(0.04)
-        first, draft = status()
-        if not DIGITS.startswith(draft) or first - base != len(draft):
-            raise RuntimeError("Control sequence was not exact; no calculations started")
-        if draft == DIGITS:
-            break
-    else:
-        raise RuntimeError("Timed out waiting for control sequence")
+    with digit_session(dev, digit_timing):
+        pause = ("lift your finger, wait at least one second and for the workload to start"
+                 if sample else "pause one second")
+        expected = REPEATED if repeat else DIGITS
+        second = "177234568 (tap 7 twice)" if repeat else "123456789 again"
+        if digit_timing:
+            sequence = "1 7 7 2 3 4 5 6 8" if repeat else "1 through 9 again"
+            print(f"READY. Tap 1 through 9, pause two seconds, then tap {sequence}. "
+                  "No Enter or corrections.", flush=True)
+        else:
+            print(f"READY. Tap 123456789 once, {pause}, then tap {second}. "
+                  "No Enter or corrections.", flush=True)
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            time.sleep(0.04)
+            first, draft = status()
+            if not DIGITS.startswith(draft) or first - base != len(draft):
+                raise RuntimeError("Control sequence was not exact; no calculations started")
+            if draft == DIGITS:
+                break
+        else:
+            raise RuntimeError("Timed out waiting for control sequence")
 
-    if sample:
-        report = sampled_workload(dev, status, first, expected, capacity, queries)
-    else:
-        report = workload(dev, status, first, expected, queries)
-    if require_delivery:
+        if sample:
+            report = sampled_workload(dev, status, first, expected, capacity, queries)
+        else:
+            report = workload(dev, status, first, expected, queries)
+        if digit_timing:
+            report["digit_timings"] = digit_rows(dev, report)
+    if require_delivery or digit_timing:
         report["delivery_passed"] = (
             report["observed_taps"] == report["entered"] == report["during_load"] == len(expected)
             and report["matched"]
@@ -187,8 +264,11 @@ def main():
     parser.add_argument("--seconds", type=int, default=120, help="Wait for first nine digits")
     parser.add_argument("--queries", type=int, choices=(32, 64), default=32,
                         help="Run 32 calculations or a separate extended trial of 64")
-    parser.add_argument("--sample", action="store_true",
-                        help="Also count independent touch transitions during the second sequence")
+    diagnostics = parser.add_mutually_exclusive_group()
+    diagnostics.add_argument("--sample", action="store_true",
+                             help="Also count independent touch transitions during the second sequence")
+    diagnostics.add_argument("--digit-timing", action="store_true",
+                             help="Measure each digit through frame submission and require correct delivery")
     parser.add_argument("--require-delivery", action="store_true",
                         help="Require delivery=1 and fail unless all nine digits arrive in order during load")
     parser.add_argument("--repeat", action="store_true",
@@ -202,9 +282,12 @@ def main():
     try:
         with dev:
             dev.reset_input_buffer()
-            stats = run(dev, args.seconds, args.sample, args.require_delivery, args.repeat, args.queries)
+            stats = run(dev, args.seconds, args.sample, args.require_delivery, args.repeat, args.queries,
+                        args.digit_timing)
     except (OSError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from None
+    if args.digit_timing:
+        print_digit_rows(stats.pop("digit_timings"))
     if args.sample:
         print("SAMPLER", *(f"{k}={stats.pop(k)}" for k in (*SAMPLE_FIELDS, "captured_9_pairs")))
         print("Nine pairs count only presses and releases. They cannot confirm key values "
@@ -212,7 +295,7 @@ def main():
     print("OBSERVED", *(f"{k}={v}" for k, v in stats.items()))
     print("Confirm the second sequence was attempted before the load ended. "
           "Counters cannot establish when a finger first touched the glass.")
-    if args.require_delivery:
+    if args.require_delivery or args.digit_timing:
         if not stats["delivery_passed"]:
             raise SystemExit("FAIL delivery checks")
         print("PASS delivery checks")

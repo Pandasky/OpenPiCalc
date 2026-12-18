@@ -177,7 +177,119 @@ void batch_checks() {
           "digit queue - stop at the editor limit without clearing its warning");
 }
 
+// Keep time well past a 32-bit timer wrap. The device clock is monotonic.
+int64_t trace_now=0;
+int64_t trace_time() { return trace_now++; }
+
+void timing_checks() {
+    using openpicalc::diagnostics::DigitTiming;
+    DigitTiming timing;
+    ContactProbe reader;
+    ContactProbe::Batch batch;
+    Editor editor;
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter route{editor,keys,bar};
+    const auto seven=locate("7"), eight=locate("8");
+    const int64_t base=1LL<<36;
+    trace_now=base;
+    timing.start(trace_time);
+    auto press=[&] { return route.touch_down(screen,seven.x,seven.y); };
+    trace_now=base+16;
+    const auto response=timing.dispatch(base+10,false,press);
+    check(response.update==InputUpdate::relayout && editor.input=="7" &&
+          timing.count()==1 && timing.pending()==1 && !timing.get(0),
+          "digit timing - direct edit waits for a submitted page");
+    trace_now=base+80;
+    timing.layout_done();
+    check(!timing.get(0) && timing.pending()==1,
+          "digit timing - reading while display pages are busy never consumes a sample");
+
+    // Two real presses. Movement while held cannot change the first time or key.
+    reader.scan(base+100,true,seven.x,seven.y,base+115);
+    reader.scan(base+130,true,eight.x,eight.y,base+145);
+    reader.scan(base+160,false);
+    reader.scan(base+200,true,eight.x,eight.y,base+218);
+    reader.drain(&batch);
+    trace_now=base+300000;
+    check(batch.size==2 && batch.sampled_us[0]==base+115 && batch.sampled_us[1]==base+218 &&
+          deliver_digits(route,screen,batch,identity,&timing) && editor.input=="778",
+          "digit timing - queued digits use the first completed read for each press");
+    trace_now=base+301000;
+    timing.layout_done();
+    check(timing.count()==3 && timing.pending()==3 && !timing.get(1),
+          "digit timing - one direct and two queued edits can await a shared page");
+    trace_now=base+307000;
+    timing.submitted();
+    const auto* a=timing.get(0);
+    const auto* b=timing.get(1);
+    const auto* c=timing.get(2);
+    check(a && b && c && !timing.get(3) && !timing.pending() &&
+          !a->queued && b->queued && c->queued && a->sampled==10 &&
+          a->dispatched==16 && a->edited==17 && a->ready==80 &&
+          b->dispatched==300000 && b->edited==300001 &&
+          c->dispatched==300002 && c->edited==300003 &&
+          b->ready==301000 && b->ready==c->ready && a->submitted==307000 &&
+          a->submitted==b->submitted && b->submitted==c->submitted &&
+          b->submitted-b->sampled==306885 && c->submitted-c->sampled==306782,
+          "digit timing - independent wait and edit times with a shared layout and frame");
+    timing.submitted();
+    check(timing.get(0)->submitted==307000,"digit timing - a later frame cannot overwrite timings");
+
+    timing.dispatch(trace_now,false,press);
+    timing.invalidate();
+    timing.submitted();
+    check(timing.invalid() && !timing.get(0) && !timing.get(3),
+          "digit timing - failed layout or a superseding command invalidates the trace");
+    timing.stop();
+    check(!timing.active() && !timing.count() && !timing.pending() && !timing.get(0),
+          "digit timing - stop discards the entire previous session");
+    timing.start(trace_time);
+    timing.dispatch(trace_now,false,press);
+    timing.submitted();
+    check(timing.invalid() && !timing.get(0),
+          "digit timing - no submission without successful layout");
+
+    timing.start(trace_time);
+    editor.reset_draft();
+    editor.press(std::string(Editor::limit-1,'1'));
+    batch.sampled_us[0]=trace_now++;
+    batch.sampled_us[1]=trace_now++;
+    check(deliver_digits(route,screen,batch,identity,&timing) && editor.error &&
+          editor.input.size()==Editor::limit && timing.count()==2 && timing.invalid(),
+          "digit timing - partial edit at the input limit cannot yield a valid trace");
+    editor.reset_draft();
+    timing.start(trace_time);
+    for (unsigned i=0;i<DigitTiming::capacity+1;++i)
+        timing.dispatch(trace_now,false,press);
+    check(timing.invalid() && timing.count()==DigitTiming::capacity &&
+          editor.input==std::string(DigitTiming::capacity+1,'7'),
+          "digit timing - full trace never blocks or duplicates an edit");
+    timing.start(trace_time);
+    timing.dispatch(trace_now+100,false,press);
+    check(timing.invalid() && !timing.get(0),
+          "digit timing - a future sample cannot produce an unsigned duration");
+    timing.start(trace_time);
+    timing.dispatch(base,false,press);
+    check(timing.invalid() && timing.count()==0,
+          "digit timing - never attribute an old contact to a new session");
+    const auto armed=trace_now;
+    timing.start(trace_time);
+    trace_now=armed+DigitTiming::timeout_us-1;
+    timing.expire();
+    check(timing.recording(),"digit timing - valid up to the deadline");
+    timing.expire();
+    check(!timing.active() && !timing.count(),"digit timing - expiry releases diagnostics");
+    timing.start(trace_time);
+    timing.dispatch(trace_now,false,press);
+    timing.layout_done();
+    timing.submitted();
+    check(timing.get(0) && !timing.pending() && timing.count()==1,
+          "digit timing - restart after expiry has no stale frames");
+}
+
 void checks() {
+    timing_checks();
     batch_checks();
     const std::initializer_list<Contact> short_press={{60,130,"7"}};
     const auto missed=replay(Scan::paused,short_press);

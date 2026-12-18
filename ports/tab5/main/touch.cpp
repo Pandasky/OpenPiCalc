@@ -99,6 +99,7 @@ InputRouter router{editor,keys,toolbar};
 bool held=false, wait_release=false;
 unsigned taps=0;
 openpicalc::tab5::TouchSampler sampler;
+openpicalc::diagnostics::DigitTiming digits;
 bool capturing=false, capture_ok=false;
 void stop_sampling() {
     capturing=false;
@@ -469,9 +470,12 @@ bool present() {
     if (error!=ESP_OK) {
         page.initialized=false;
         page.current=false;
+        digits.invalidate();
         printf("ERROR DPI page submit %s\n",esp_err_to_name(error));
         return false;
     }
+    // Timestamp the successful driver handoff, not a physical scanout.
+    if (dirty) digits.submitted();
     const uint32_t submitted_at=epoch();
     page_ring.submit(index,submitted_at);
     recovery.submitted(submitted_at);
@@ -520,7 +524,7 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s digit_timing=1 delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
@@ -563,21 +567,30 @@ void begin_capture() {
     if (capturing || timing_index>=0 || wait_release || recovery.pending() ||
         recovery.missing() || !openpicalc::tab5::numeric_draft(router,view()) ||
         (held && view().paper().contains(press_x,press_y))) return;
-    capturing=sampler.observing() || sampler.start(screen.touch(),held);
+    capturing=sampler.observing() || sampler.start(screen.touch(),held,false,digits.recording());
     capture_ok=capturing;
+    if (!capturing) digits.invalidate();
 }
 
-void handle_press(int x,int y,bool simulate) {
+void handle_press(int x,int y,bool simulate,int64_t sampled=0) {
     const bool timed=probe.waiting() && !toolbar.open() && !recovery.missing() &&
                      !editor.input.empty() && !editor.selection && keys.hit(view(),x,y)=="Enter";
     if (timed) probe.begin(simulate ? Source::sim : Source::touch,esp_timer_get_time(),epoch());
-    if (!simulate && ((!editor.input.empty() && keys.hit(view(),x,y)=="Enter") ||
-        (view().approximate_button().contains(x,y) && editor.can_approximate())))
-        begin_capture();
-    const auto response=router.touch_down(view(),x,y,recovery.missing());
+    const bool submit=!simulate && ((!editor.input.empty() && keys.hit(view(),x,y)=="Enter") ||
+        (view().approximate_button().contains(x,y) && editor.can_approximate()));
+    const bool measure=digits.recording() && !simulate &&
+        openpicalc::tab5::numeric_draft(router,view()) &&
+        openpicalc::tab5::digit_key(keys.hit(view(),x,y));
+    // Submission may start a second draft, but cannot replace an unshown edit.
+    if (digits.recording() && !measure && (!submit || digits.pending())) digits.invalidate();
+    if (submit) begin_capture();
+    auto press=[&] { return router.touch_down(view(),x,y,recovery.missing()); };
+    const auto response=measure ? digits.dispatch(sampled,false,press) : press();
+    if (editor.error) digits.invalidate();
     if (timed) probe.dispatched(esp_timer_get_time(),!editor.error && editor.input.empty());
     wait_release=response.wait_release;
     apply_update(response.update);
+    if (measure) digits.layout_done();
     if (timed) probe.laid_out(esp_timer_get_time());
 }
 }
@@ -589,6 +602,7 @@ void touch_serial_start() {
 }
 void touch_serial_done(bool ok) {
     if (capturing && !ok) capture_ok=false;
+    if (!ok) digits.invalidate();
     if (probe.active && probe.source==Source::serial)
         probe.serial_done(esp_timer_get_time(),epoch(),ok);
 }
@@ -599,6 +613,7 @@ static void poll_keyboard() {
     const bool attached=dock.attached;
     const uint8_t mods=dock.modifiers;
     dock.poll(now,keyboard_bus,[&](const std::string& key) {
+        digits.invalidate();
         if (held) wait_release=true;
         // A poll can deliver several keys before present() runs.
         if (recovery.pending()) return;
@@ -607,6 +622,7 @@ static void poll_keyboard() {
     });
     dirty|=mods!=dock.modifiers;
     if (attached==dock.attached) return;
+    digits.invalidate();
     stop_sampling();
     if (probe.active) probe={};
 
@@ -633,7 +649,10 @@ static void finish_capture(const openpicalc::tab5::TouchSampler::Batch& batch,bo
     held=false;
     wait_release=down;
     drag=Drag::none;
-    if (!capture_ok || recovery.pending() || recovery.missing()) return;
+    if (!capture_ok || recovery.pending() || recovery.missing()) {
+        digits.invalidate();
+        return;
+    }
     auto convert=[](auto raw) {
         lgfx::touch_point_t point{};
         point.x=raw.x;
@@ -641,7 +660,11 @@ static void finish_capture(const openpicalc::tab5::TouchSampler::Batch& batch,bo
         screen.convertRawXY(&point,1);
         return point;
     };
-    if (!openpicalc::tab5::deliver_digits(router,view(),batch,convert)) return;
+    if (!openpicalc::tab5::deliver_digits(router,view(),batch,convert,
+                                          digits.recording() ? &digits : nullptr)) {
+        digits.invalidate();
+        return;
+    }
     taps+=batch.size;
     if (down) {
         // Keep the last digit held across consecutive serial evaluations.
@@ -653,12 +676,14 @@ static void finish_capture(const openpicalc::tab5::TouchSampler::Batch& batch,bo
     }
     if (probe.needs_frame()) probe={};
     apply_update(InputUpdate::relayout);
+    digits.layout_done();
 }
 
 static void poll_input() {
     int x=0,y=0;
     if (probe.active) probe.scan(esp_timer_get_time());
     bool down;
+    int64_t sampled=0;
     if (sampler.active()) {
         lgfx::touch_point_t point{};
         openpicalc::tab5::TouchSampler::Batch batch;
@@ -674,6 +699,7 @@ static void poll_input() {
         }
     } else {
         down=screen.getTouch(&x,&y)>0;
+        if (down && digits.recording()) sampled=esp_timer_get_time();
     }
     if (timing_index>=0) {
         if (down) { probe={}; end_trial(); return; }
@@ -697,7 +723,7 @@ static void poll_input() {
         drag=Drag::none;
         // A different input before a queued frame invalidates the measurement.
         if (probe.needs_frame()) probe={};
-        handle_press(x,y,false);
+        handle_press(x,y,false,sampled);
         return;
     }
     if (recovery.missing() || !view().paper().contains(press_x,press_y)) return;
@@ -727,6 +753,7 @@ static void poll_input() {
 }
 void touch_poll() {
     try {
+        digits.expire();
         if (sampler.expired()) stop_sampling();
         if (recovery.pending()) recovery.refresh(epoch());
         if (timing_index<0) poll_keyboard();
@@ -745,6 +772,7 @@ void touch_poll() {
             end_trial();
         }
     } catch (const std::bad_alloc&) {
+        digits.invalidate();
         stop_sampling();
         probe={};
         end_trial();
@@ -854,6 +882,46 @@ bool measure_ui_stage(const char* name,Operation operation) {
            unsigned(external.minimum_free_bytes));
     return true;
 }
+}
+
+bool touch_digit_timing() { return digits.active(); }
+
+void touch_digit(bool ready,const char* command) {
+    const std::string_view cmd=command;
+    if (cmd=="start") {
+        if (!ready || !screen.touch()) { puts("ERROR digit unavailable"); return; }
+        if (digits.active() || sampler.active() || probe.active || timing_index>=0 ||
+            held || wait_release || recovery.missing() || recovery.pending() ||
+            !openpicalc::tab5::numeric_draft(router,view())) {
+            puts("ERROR digit busy");
+            return;
+        }
+        digits.start(esp_timer_get_time);
+        puts("DIGIT ready");
+    } else if (cmd=="stop") {
+        digits.stop();
+        puts("DIGIT off");
+    } else if (!digits.active()) {
+        puts("DIGIT off");
+    } else if (cmd=="read") {
+        printf("DIGIT count=%u pending=%u invalid=%d\n",
+               digits.count(),digits.pending(),int(digits.invalid()));
+    } else if (cmd.substr(0,4)=="get ") {
+        const auto number=cmd.substr(4);
+        unsigned index=0;
+        if (number.empty() || number.size()>2) { puts("ERROR digit index"); return; }
+        for (char ch:number) {
+            if (ch<'0' || ch>'9') { puts("ERROR digit index"); return; }
+            index=10*index+unsigned(ch-'0');
+        }
+        const auto* row=digits.get(index);
+        if (!row) { puts("ERROR digit unavailable"); return; }
+        printf("DIGIT i=%u path=%s wait_us=%u edit_us=%u layout_us=%u frame_us=%u total_us=%u\n",
+               index,row->queued ? "queued" : "direct",
+               unsigned(row->dispatched-row->sampled),unsigned(row->edited-row->dispatched),
+               unsigned(row->ready-row->edited),unsigned(row->submitted-row->ready),
+               unsigned(row->submitted-row->sampled));
+    } else puts("ERROR digit unknown command");
 }
 
 bool touch_sampling() { return sampler.observing(); }

@@ -16,6 +16,7 @@ struct ContactProbe {
     struct Point { int16_t x,y; };
     struct Batch {
         Point presses[capacity/2]={};
+        int64_t sampled_us[capacity/2]={};
         unsigned size=0;
         bool lost=false;
     };
@@ -24,7 +25,7 @@ struct ContactProbe {
         *this={};
         report.down=held; // Enter may still be down when the worker takes over.
     }
-    void scan(int64_t now,bool down,int16_t x=0,int16_t y=0) {
+    void scan(int64_t now,bool down,int16_t x=0,int16_t y=0,int64_t sampled=0) {
         if (report.scans && now-last_scan>report.gap_us)
             report.gap_us=now-last_scan;
         last_scan=now;
@@ -38,6 +39,7 @@ struct ContactProbe {
         }
         if (down) {
             ++report.downs;
+            batch.sampled_us[batch.size]=sampled;
             batch.presses[batch.size++]={x,y};
         } else ++report.ups;
         if (++pending>report.peak) report.peak=pending;

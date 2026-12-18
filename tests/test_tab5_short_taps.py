@@ -35,16 +35,36 @@ STOP = (":sample stop", b"SAMPLE off")
 COUNTS = b"SAMPLE scans=915 downs=9 ups=9 peak=4 overflow=0 gap_us=10500 down=0"
 
 
-def loaded(entered="1359", late="", extra_taps=0):
+def loaded(entered="1359", late="", extra_taps=0, queries=32):
     script = []
-    for i in range(32):
+    for i in range(queries):
         script.extend([(t.EXPR, ANSWER), (":ui", status(DIGITS + entered[:i // 3], tick=5 + i))])
     total = 17 + len(entered + late) + extra_taps
-    return supported(script + [(":ui", status(DIGITS + entered + late, taps=total, tick=37))])
+    return supported(script + [(":ui", status(DIGITS + entered + late, taps=total, tick=queries+5))])
 
 
 def delivery(script):
     return [(cmd, line.replace(b" angle=RAD ", b" angle=RAD delivery=1 ")) for cmd, line in script]
+
+
+def timed(script):
+    return [(cmd, line.replace(b" delivery=1 ", b" digit_timing=1 delivery=1 "))
+            for cmd, line in delivery(script)]
+
+
+TIMING_READY = timed(supported(READY))
+TIMING_STARTED = TIMING_READY + [(":digit start", b"DIGIT ready")] + timed(supported(BASELINE[2:]))
+TIMING_STOP = (":digit stop", b"DIGIT off")
+
+
+def measurements(count):
+    replies = [(":digit read", f"DIGIT count={count} pending=0 invalid=0".encode())]
+    for i in range(count):
+        path = "queued" if 9 <= i < 13 else "direct"
+        line = (f"DIGIT i={i} path={path} wait_us={i} edit_us=5 layout_us=100 "
+                f"frame_us=500 total_us={605 + i}")
+        replies.append((f":digit get {i}", line.encode()))
+    return replies + [TIMING_STOP]
 
 
 class ShortTapsTest(unittest.TestCase):
@@ -83,11 +103,11 @@ class ShortTapsTest(unittest.TestCase):
         self.assertIsNone(next(replies, None), "Did not finish the workload and final status")
         return report
 
-    def rejected(self, script, seconds=120, sample=False, start_delay=0):
+    def rejected(self, script, seconds=120, sample=False, start_delay=0, **options):
         with self.assertRaises(RuntimeError) as caught:
-            self.simulate(script, seconds, sample, start_delay)
+            self.simulate(script, seconds, sample, start_delay, **options)
         self.assertNotIn("PRIVATE", str(caught.exception) + self.output.getvalue())
-        if sample:
+        if sample or options.get("digit_timing"):
             self.assertEqual(self.commands, [cmd for cmd, _ in script])
         return str(caught.exception)
 
@@ -109,6 +129,69 @@ class ShortTapsTest(unittest.TestCase):
                 self.assertEqual(report["missing_digits"], 9 - len(set(entered)))
                 self.assertEqual(report["extra_digits"], len(entered) - len(set(entered)))
                 self.assertEqual(report["in_order"], list(entered) == sorted(entered))
+
+    def test_digit_timing_guards_and_ownership(self):
+        with self.assertRaises(ValueError):
+            self.simulate([], sample=True, digit_timing=True)
+        self.assertEqual(self.commands, [])
+        for old in (READY[0], ARM[0], delivery(ARM)[0]):
+            self.rejected([old], digit_timing=True)
+        self.rejected(TIMING_READY + [(":digit start", b"ERROR digit busy")], digit_timing=True)
+        self.assertNotIn("READY.", self.output.getvalue())
+        self.rejected(TIMING_STARTED + [(t.EXPR, b"PRIVATE"), TIMING_STOP], digit_timing=True)
+        # The default run accepts the extra field and sends no digit commands.
+        self.simulate(timed(supported(BASELINE) + loaded(DIGITS)), require_delivery=True)
+
+    def test_digit_timing_phases_and_paths(self):
+        script = TIMING_STARTED + timed(loaded(DIGITS[:-1], late="9")) + measurements(18)
+        report = self.simulate(script, digit_timing=True)
+        rows = report["digit_timings"]
+        self.assertEqual([r["phase"] for r in rows], ["idle"] * 9 + ["load"] * 8 + ["late"])
+        self.assertEqual([r["path"] for r in rows[9:]], ["queued"] * 4 + ["direct"] * 5)
+        self.assertEqual(rows[13]["total_us"], 618)
+        self.assertFalse(report["delivery_passed"])
+
+    def test_digit_timing_anonymous_cli_with_repeats_and_wrong_order(self):
+        options = ["--digit-timing", "--repeat", "--queries", "64", "--seconds", "900"]
+        for entered in ("177234568", "172734568", "172"):
+            script = TIMING_STARTED + timed(loaded(entered, queries=64)) + measurements(9 + len(entered))
+            if entered == "177234568":
+                self.simulate(script, cli=options)
+                self.assertIn("PASS delivery", self.output.getvalue())
+            else:
+                with self.assertRaisesRegex(SystemExit, "FAIL delivery"):
+                    self.simulate(script, cli=options)
+            out = self.output.getvalue()
+            self.assertEqual(out.count("DIGIT i="), 9 + len(entered))
+            self.assertIn("DIGIT_GROUP phase=idle path=direct n=9 median_wait_us=4 max_wait_us=8", out)
+            if len(entered) == 9:
+                self.assertIn("DIGIT_GROUP phase=load path=queued n=4 median_wait_us=10.5", out)
+                self.assertIn("DIGIT_GROUP phase=load path=direct n=5", out)
+            self.assertNotIn(entered, out)
+            self.assertNotIn(DIGITS, out)
+            self.assertNotIn("input=", out)
+            self.assertEqual(self.commands[-1], ":digit stop")
+
+    def test_invalid_digit_summaries_stop_before_get(self):
+        prefix = TIMING_STARTED + timed(loaded(DIGITS))
+        for summary in (b"DIGIT count=17 pending=0 invalid=0", b"DIGIT count=18 pending=1 invalid=0",
+                        b"DIGIT count=18 pending=0 invalid=1", b"DIGIT off", b"PRIVATE"):
+            self.rejected(prefix + [(":digit read", summary), TIMING_STOP], digit_timing=True)
+        prefix = TIMING_STARTED + timed(loaded("1" * 24))
+        self.rejected(prefix + [measurements(33)[0], TIMING_STOP], digit_timing=True)
+
+    def test_invalid_digit_rows_and_cleanup(self):
+        summary, (_, row) = measurements(18)[:2]
+        prefix = TIMING_STARTED + timed(loaded(DIGITS)) + [summary]
+        for invalid in (row.replace(b"i=0", b"i=1"), row.replace(b"direct", b"PRIVATE"),
+                        row.replace(b"total_us=605", b"total_us=606"), row.replace(b"wait_us=0", b"wait_us=-1"),
+                        row.replace(b"wait_us=0", b"wait_us=1200000000").replace(
+                            b"total_us=605", b"total_us=1200000605"), row + b" PRIVATE"):
+            self.rejected(prefix + [(":digit get 0", invalid), TIMING_STOP], digit_timing=True)
+        bad_stop = (":digit stop", b"ERROR digit busy")
+        message = self.rejected(prefix + [(":digit get 0", b"PRIVATE"), bad_stop], digit_timing=True)
+        self.assertIn("Invalid digit timing row", message)
+        self.assertIn("Cleanup also failed", message)
 
     def test_delivery_requires_capability_before_any_other_command(self):
         for first in (READY[0], ARM[0], (":ui", status().replace(b"[1/2]", b"[delivery=1]"))):

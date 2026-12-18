@@ -83,7 +83,12 @@ extern "C" void app_main() {
                 constexpr size_t prefix_size = sizeof(prefix) - 1;
                 if (count == 3 && std::memcmp(line, ":ui", 3) == 0)
                     touch_status(touch_ready);
-                else if (count >= 8 && std::memcmp(line, ":sample ", 8) == 0) {
+                else if (count >= 7 && std::memcmp(line, ":digit ", 7) == 0) {
+                    line[count]='\0';
+                    touch_digit(touch_ready,line+7);
+                } else if (line[0]==':' && touch_digit_timing()) {
+                    puts("ERROR digit busy");
+                } else if (count >= 8 && std::memcmp(line, ":sample ", 8) == 0) {
                     line[count]='\0';
                     touch_sample(touch_ready,line+8);
                 } else if (line[0]==':' && touch_sampling()) {

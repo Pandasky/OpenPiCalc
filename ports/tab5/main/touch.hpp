@@ -2,6 +2,8 @@
 bool touch_begin();
 void touch_poll();
 void touch_status(bool ready);
+bool touch_digit_timing();
+void touch_digit(bool ready,const char* command);
 bool touch_sampling();
 void touch_sample(bool ready,const char* command);
 void touch_timing(bool ready,const char* command);
