@@ -6,7 +6,7 @@
 namespace openpicalc::ui {
 // Repaint keeps the current sheet and scroll position. Relayout rebuilds it.
 // Entering the status panel also needs a fresh platform reading before repaint.
-enum class InputUpdate { none, repaint, relayout, read_status };
+enum class InputUpdate { none, repaint, relayout, read_status, submit_exact, submit_approx };
 
 struct TouchResponse {
     InputUpdate update;
@@ -18,6 +18,7 @@ struct InputRouter {
     Editor& editor;
     Keyboard& keys;
     Toolbar& toolbar;
+    bool defer_submission=false;
 
     InputUpdate dispatch(std::string_view action,bool physical,bool layout_unavailable=false);
     TouchResponse touch_down(const Workspace& view,int x,int y,bool layout_unavailable=false);

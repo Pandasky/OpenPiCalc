@@ -7,6 +7,7 @@
 #include "touch_sampler.hpp"
 #include "digit_delivery.hpp"
 #include "worker_probe.hpp"
+#include "evaluation_task.hpp"
 #include "caret_blink.hpp"
 #include "memory_workload.hpp"
 #include "memory_checks.hpp"
@@ -96,7 +97,13 @@ int press_x=0, press_y=0, previous_x=0, previous_y=0;
 enum class Drag { none, vertical, ignored, selection };
 Drag drag=Drag::none;
 Keyboard keys;
-InputRouter router{editor,keys,toolbar};
+InputRouter router{editor,keys,toolbar,true};
+openpicalc::tab5::EvaluationTask calculation;
+Session::Angle saved_angle=Session::Angle::radians;
+int64_t progress_at=0, digit_baseline=0;
+Session::Angle display_angle() {
+    return calculation.busy() ? saved_angle : Session::current().angle();
+}
 bool held=false, wait_release=false;
 unsigned taps=0;
 openpicalc::tab5::TouchSampler sampler;
@@ -153,7 +160,8 @@ void draw_layout(const Layout& view,int x,int y,uint32_t color) {
 }
 void draw_plain(const SheetLine& line,int axis,uint32_t color) {
     std::string_view text=line.kind==RowKind::message ? std::string_view(editor.result)
-                                                       : std::string_view(editor.history[line.index].answer);
+        : line.kind==RowKind::progress ? editor.submission_message()
+        : std::string_view(editor.history[line.index].answer);
     const int size=line.math.plain_size, step=(6*size+4)/8;
     for (const auto& row:line.math.rows) {
         if (axis+row.bottom<=view().bar()) continue;
@@ -238,6 +246,7 @@ bool paint_worksheet(PageState& page,bool show_caret) {
             screen.drawFastHLine(18,y,w-36,0x31454du);
         }
         if (line.kind==RowKind::message) color=0xffaa88u;
+        if (line.kind==RowKind::progress) color=editor.busy() ? accent : 0xffaa88u;
         if (line.selected(editor)) {
             highlight_history(line,axis);
             color=ink;
@@ -440,7 +449,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
         in_view=paint_worksheet(page,show_caret);
         // Reading the live angle also enters Giac. The worker owns Session
         // exclusively from job launch until the completion signal.
-        const auto unit=snapshot ? *snapshot : Session::current().angle();
+        const auto unit=snapshot ? *snapshot : display_angle();
         const bool enabled=!toolbar.open() && !recovery.missing() && editor.can_approximate();
         if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
             page.approx_available!=enabled)
@@ -534,9 +543,27 @@ void touch_status(bool ready) {
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
            editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,
            static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
-           dock.attached ? "A164" : "touch",unit_name(Session::current().angle()));
+           dock.attached ? "A164" : "touch",unit_name(display_angle()));
 }
+bool touch_evaluating() { return calculation.busy(); }
+
 static void apply_update(InputUpdate update) {
+    if (update==InputUpdate::submit_exact || update==InputUpdate::submit_approx) {
+        if (calculation.busy()) return;
+        saved_angle=Session::current().angle();
+        const bool approximate=update==InputUpdate::submit_approx;
+        if (auto expression=editor.begin_submission(approximate)) {
+            if (!calculation.start(std::move(*expression),approximate)) {
+                // Task creation failed before any evaluation took place.
+                editor.finish_submission(openpicalc::Result::no_memory());
+            } else {
+                // Suppress a brief status flash on short requests. The first
+                // edit of the new draft can still be painted immediately.
+                progress_at=esp_timer_get_time()+80000;
+            }
+        }
+        update=InputUpdate::relayout;
+    } else if (update!=InputUpdate::none) progress_at=0;
     if (update==InputUpdate::read_status) {
         stop_sampling(); // Voltage and the touch controller share I2C1.
         read_voltage();
@@ -553,7 +580,7 @@ int timing_index=-1;
 Worksheet saved_sheet;
 
 void end_trial() {
-    if (timing_index<0) return;
+    if (timing_index<0 || calculation.busy()) return;
     timing_index=-1;
     // Only an empty, idle worksheet can accept a fixture.
     editor.history.clear();
@@ -587,15 +614,16 @@ void handle_press(int x,int y,bool simulate,int64_t sampled=0) {
         openpicalc::tab5::digit_key(keys.hit(view(),x,y));
     // Submission may start a second draft, but cannot replace an unshown edit.
     if (digits.recording() && !measure && (!submit || digits.pending())) digits.invalidate();
-    if (submit) begin_capture();
     auto press=[&] { return router.touch_down(view(),x,y,recovery.missing()); };
     const auto response=measure ? digits.dispatch(sampled,false,press) : press();
-    if (editor.error) digits.invalidate();
-    if (timed) probe.dispatched(esp_timer_get_time(),!editor.error && editor.input.empty());
     wait_release=response.wait_release;
     apply_update(response.update);
+    if (editor.error) digits.invalidate();
     if (measure) digits.layout_done();
-    if (timed) probe.laid_out(esp_timer_get_time());
+    if (timed && !calculation.busy()) {
+        probe.dispatched(esp_timer_get_time(),!editor.error && editor.input.empty());
+        probe.laid_out(esp_timer_get_time());
+    }
 }
 }
 
@@ -755,6 +783,21 @@ static void poll_input() {
         apply_update(router.tap(sheet,press_x,press_y-shift));
     }
 }
+static void finish_evaluation() {
+    openpicalc::Result value{};
+    if (!calculation.take(value,0)) return;
+    // Never repeat a completed expression, even if layout needs a retry.
+    const bool ok=value.ok;
+    editor.finish_submission(std::move(value));
+    progress_at=0;
+    if (!ok || editor.error) digits.invalidate();
+    if (probe.needs_frame()) probe.dispatched(esp_timer_get_time(),ok && !editor.error);
+    if (held && view().paper().contains(press_x,press_y)) wait_release=true;
+    worksheet();
+    if (probe.needs_frame()) probe.laid_out(esp_timer_get_time());
+    blink.restart(esp_timer_get_time());
+}
+
 void touch_poll() {
     try {
         digits.expire();
@@ -765,9 +808,11 @@ void touch_poll() {
         const auto before=taps;
         poll_input();
         if (held || was_held || before!=taps) blink.restart(esp_timer_get_time());
-        if (present() && probe.needs_frame())
+        finish_evaluation();
+        if ((!calculation.busy() || esp_timer_get_time()>=progress_at) &&
+            present() && !calculation.busy() && probe.needs_frame())
             probe.submitted(esp_timer_get_time(),epoch(),last_render_us);
-        if (timing_index>=0 && !probe.active) {
+        if (timing_index>=0 && !probe.active && !calculation.busy()) {
             const auto answer=timing_cases[timing_index].answer;
             probe.ok=probe.ok && editor.history.size()==1 &&
                      (answer ? editor.result==answer :
@@ -994,6 +1039,25 @@ void touch_digit(bool ready,const char* command) {
     if (cmd=="worker" || cmd=="simulate") {
         if (!ready) { puts("ERROR digit unavailable"); return; }
         worker_trial(cmd=="simulate");
+    } else if (cmd=="prepare") {
+        // Prepare an editable long question only. The user submits it via
+        // the regular keyboard, with no simulation or special dispatch.
+        if (!ready || digits.active() || sampler.active() || probe.active ||
+            held || wait_release || recovery.missing() || recovery.pending() ||
+            !openpicalc::tab5::numeric_draft(router,view()) || editor.staged() ||
+            !editor.input.empty() || editor.can_undo() || editor.can_redo()) {
+            puts("ERROR need empty numeric draft");
+            return;
+        }
+        try {
+            editor.press("subst(expand((x+1)^256),x,1)");
+            redraw_test_draft();
+            puts("DIGIT prepared");
+        } catch (const std::exception&) {
+            recovery.fail();
+            dirty=true;
+            puts("ERROR digit preparation");
+        }
     } else if (cmd=="start") {
         if (!ready || !screen.touch()) { puts("ERROR digit unavailable"); return; }
         if (digits.active() || sampler.active() || probe.active || timing_index>=0 ||
@@ -1002,6 +1066,7 @@ void touch_digit(bool ready,const char* command) {
             puts("ERROR digit busy");
             return;
         }
+        digit_baseline=calculation.ended();
         digits.start(esp_timer_get_time);
         puts("DIGIT ready");
     } else if (cmd=="stop") {
@@ -1012,6 +1077,10 @@ void touch_digit(bool ready,const char* command) {
     } else if (cmd=="read") {
         printf("DIGIT count=%u pending=%u invalid=%d\n",
                digits.count(),digits.pending(),int(digits.invalid()));
+    } else if (cmd=="job" && digits.recording() && calculation.ended()>digit_baseline) {
+        const auto start=calculation.started(), end=calculation.ended();
+        printf("DIGIT job_us=%lld overlap=%u stack_free=%u\n",
+               static_cast<long long>(end-start),digits.during(start,end),calculation.stack_free());
     } else if (cmd.substr(0,4)=="get ") {
         const auto number=cmd.substr(4);
         unsigned index=0;

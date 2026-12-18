@@ -27,7 +27,8 @@ Layout plain(std::string_view text,int size,int width,bool right) {
 }
 static Worksheet compose_rows(const Editor& editor,int width,int height,int scroll,bool retain) {
     Worksheet sheet;
-    if (retain) sheet.lines.reserve(2*editor.history.size()+2);
+    const auto* staged=editor.staged();
+    if (retain) sheet.lines.reserve(2*editor.history.size()+(staged ? 4 : 2));
     const int margin=Worksheet::margin;
     const int available=std::max(1,width-2*margin);
     sheet.scroll=std::max(0,scroll);
@@ -36,7 +37,8 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         const int min_height=kind==RowKind::draft ? std::min(84,height) : 40;
         const int band=std::max(min_height,math.above+math.below+10);
         int axis=y-band+(band-math.above-math.below)/2+math.above;
-        int x=kind==RowKind::answer ? margin+available-math.width : margin;
+        const bool right=kind==RowKind::answer || kind==RowKind::progress;
+        const int x=right ? margin+available-math.width : margin;
         if (kind==RowKind::draft && !retain && !sheet.scroll) {
             const auto caret=math.caret(editor.cursor);
             const int adjustment=std::max(0,caret.height/2-axis-caret.y);
@@ -49,6 +51,16 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
     };
     if (editor.error) append(RowKind::message,0,plain(editor.result,24,available,false));
     append(RowKind::draft,0,editor.draft_layout(available));
+    // Place the submitted pair above the draft, after reserving its caret
+    // space. Neither row indexes history until the calculation succeeds.
+    if (staged && (retain || y>0)) {
+        y-=6;
+        const auto message=editor.submission_message();
+        if (!message.empty())
+            append(RowKind::progress,0,plain(message,24,available,true));
+        if (retain || y>0)
+            append(RowKind::submitted,0,layout(staged->input,false,32,&staged->fraction_bars,true,available));
+    }
     for (size_t i=editor.history.size(); i>0 && (retain || y>0); --i) {
         const auto& entry=editor.history[i-1];
         int size=i==editor.history.size() && editor.latest_large ? 32 : 26;
@@ -117,7 +129,7 @@ const SheetLine* Worksheet::row_at(int x,int y) const {
 }
 
 bool SheetLine::selected(const Editor& editor) const {
-    return editor.selection && editor.selection->index==index &&
+    return !editor.busy() && editor.selection && editor.selection->index==index &&
            kind==(editor.selection->answer ? RowKind::answer : RowKind::expression);
 }
 
@@ -176,7 +188,7 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
 
 bool Worksheet::tap(Editor& editor,int x,int y) const {
     const auto* line=row_at(x,y);
-    if (!line || line->kind==RowKind::message) return false;
+    if (!line || line->kind==RowKind::message || line->kind==RowKind::progress) return false;
     if (line->kind==RowKind::draft) {
         if (editor.selection) editor.press("Escape");
         else {
@@ -184,6 +196,8 @@ bool Worksheet::tap(Editor& editor,int x,int y) const {
             editor.cursor=line->math.hit(x-line->x,y-line->axis);
         }
     } else {
+        if (editor.busy()) return false;
+        if (line->kind==RowKind::submitted) return editor.recall_failed();
         if (line->selected(editor)) editor.press("Enter");
         else editor.select_history(line->index,line->kind==RowKind::answer);
     }

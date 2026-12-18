@@ -360,7 +360,7 @@ bool Editor::select_draft(int anchor,int focus,const Layout& layout) {
 }
 
 void Editor::select_history(size_t index,bool answer) {
-    if (index>=history.size()) return;
+    if (busy() || index>=history.size()) return;
     draft_selection.reset();
     const auto& item=history[index];
     const auto& text=answer ? item.answer : item.input;
@@ -477,6 +477,7 @@ bool Editor::history_key(const std::string& key) {
         return true;
     }
     if (key=="Up" || key=="Down") {
+        if (busy() || (key=="Up" && !selection && recall_failed())) return true;
         int pos=selection ? int(selection->index)*2+selection->answer : int(history.size())*2;
         pos+=key=="Up" ? -1 : 1;
         if (pos>=int(history.size())*2) selection.reset();
@@ -508,6 +509,110 @@ bool Editor::history_key(const std::string& key) {
     return false;
 }
 
+std::optional<std::string> Editor::begin_submission(bool approximate) {
+    if (busy() || input.empty() || selection) return std::nullopt;
+    try {
+        draft_selection.reset(); // Submit the entire expression.
+        if (const char* missing=focus_missing_field(*this)) {
+            result=missing;
+            error=true;
+            return std::nullopt;
+        }
+        auto item=submitted_expression(input,fraction_bars);
+        if (item.input.size()>limit) {
+            result="Input limit: 128 characters";
+            error=true;
+            return std::nullopt;
+        }
+        item.approximate=approximate;
+        auto expression=evaluation_text(item.input,item.fraction_bars);
+        // Prepare first. From here on no allocation is needed to park the
+        // original draft or restore it on a failed evaluation.
+        auto& saved=submission.emplace(std::move(item));
+        saved.original.swap(input);
+        saved.bars.swap(fraction_bars);
+        saved.dots=recalled_dots;
+        saved.cursor=cursor;
+        saved.undo.swap(undo_steps);
+        saved.redo.swap(redo_steps);
+        reset_draft();
+        return expression;
+    } catch (const std::bad_alloc&) {
+        result=Result::no_memory().text;
+        error=true;
+        return std::nullopt;
+    }
+}
+
+std::string_view Editor::submission_message() const {
+    if (!submission) return {};
+    return busy() ? std::string_view("Calculating...") : std::string_view(submission->failure);
+}
+
+void Editor::restore_submission(bool undoable) {
+    auto& saved=*submission;
+    if (undoable) remember_edit();
+    else {
+        undo_steps.swap(saved.undo);
+        redo_steps.swap(saved.redo);
+    }
+    selection.reset();
+    draft_selection.reset();
+    input.swap(saved.original);
+    fraction_bars.swap(saved.bars);
+    recalled_dots=saved.dots;
+    cursor=saved.cursor;
+    result.swap(saved.failure);
+    latest_large=false;
+    error=true;
+    submission.reset();
+    if (result==unsaved_notice) invalidate_last_answer();
+}
+
+bool Editor::recall_failed() {
+    if (!submission || busy()) return false;
+    restore_submission(true);
+    return true;
+}
+
+void Editor::finish_submission(Result value) {
+    if (!busy()) return; // A second completion must never append another row.
+    auto& saved=*submission;
+    const bool edited=!input.empty() || can_undo() || can_redo() || error;
+    if (value.ok) {
+        try {
+            saved.item.answer=value.text;
+            history.push_back(std::move(saved.item));
+        } catch (const std::bad_alloc&) {
+            // Never replay a successful assignment to recover its display.
+            value={false,unsaved_notice};
+        }
+    }
+    if (value.ok) {
+        submission.reset();
+        if (history.size()>history_limit) history.pop_front();
+        if (!error && input.empty() && !can_undo()) {
+            latest_large=true;
+            result=std::move(value.text);
+        } else if (can_undo() && undo_steps.front().input.empty()) {
+            // Undoing the first edit of the next draft should expose the
+            // newly computed answer just like typing after completion.
+            undo_steps.front().latest_large=true;
+            undo_steps.front().resume_answer=true;
+        }
+        return;
+    }
+    saved.active=false;
+    saved.failure=std::move(value.text);
+    if (!edited) restore_submission(false);
+    else {
+        // Historical undo positions from the submitted expression do not
+        // belong to the draft the user has already started.
+        saved.undo.clear();
+        saved.redo.clear();
+    }
+}
+
 void Editor::press(const std::string& key) {
     const bool approximate=key=="Approx";
     if (approximate && !can_approximate()) return;
@@ -517,44 +622,14 @@ void Editor::press(const std::string& key) {
         return;
     }
     if (key == "Enter" || approximate) {
+        auto expression=begin_submission(approximate);
+        if (!expression) return;
         try {
-            if (input.empty()) return;
-            draft_selection.reset(); // Enter submits the whole draft.
-            if (const char* missing=focus_missing_field(*this)) {
-                result=missing;
-                error=true;
-                return;
-            }
-            auto item=submitted_expression(input,fraction_bars);
-            if (item.input.size()>limit) {
-                result="Input limit: 128 characters";
-                error=true;
-                return;
-            }
-            item.approximate=approximate;
-            auto value=Session::current().evaluate(evaluation_text(item.input,item.fraction_bars),
+            finish_submission(Session::current().evaluate(*expression,
                 approximate ? Session::Evaluation::approximate : Session::Evaluation::standard,
-                Session::Syntax::calculator);
-            if (value.ok) {
-                try {
-                    item.answer=value.text;
-                    history.push_back(std::move(item));
-                } catch (const std::bad_alloc&) {
-                    // Giac may have changed variables and history. Never replay the submission.
-                    invalidate_last_answer();
-                    result=unsaved_notice;
-                    error=true;
-                    return;
-                }
-                if (history.size() > history_limit) history.pop_front();
-                reset_draft();
-                latest_large = true;
-            }
-            result=std::move(value.text);
-            error=!value.ok;
+                Session::Syntax::calculator));
         } catch (const std::bad_alloc&) {
-            result=Result::no_memory().text;
-            error=true;
+            finish_submission(Result::no_memory());
         }
         return;
     }

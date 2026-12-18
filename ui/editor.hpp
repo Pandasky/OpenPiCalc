@@ -5,8 +5,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 #include <deque>
 #include <optional>
+
+namespace openpicalc { struct Result; }
 
 namespace openpicalc::ui {
 
@@ -67,7 +70,15 @@ struct Editor {
     bool error = false;
     void press(const std::string& key);
     void recall(size_t index, bool answer);
-    bool can_approximate() const { return !input.empty() && !selection; }
+    bool can_approximate() const { return !busy() && !input.empty() && !selection; }
+    // The caller owns only the prepared string. All worksheet state stays
+    // on the foreground, including the original draft needed for recovery.
+    std::optional<std::string> begin_submission(bool approximate);
+    void finish_submission(openpicalc::Result value);
+    bool busy() const { return submission && submission->active; }
+    const Calculation* staged() const { return submission ? &submission->item : nullptr; }
+    std::string_view submission_message() const;
+    bool recall_failed();
     bool can_undo() const { return !undo_steps.empty(); }
     bool can_redo() const { return !redo_steps.empty(); }
     void reset_draft(); // A successful submission ends the current undo history.
@@ -88,6 +99,18 @@ private:
     };
     static constexpr size_t undo_limit = 8;
     std::vector<SavedDraft> undo_steps, redo_steps;
+    struct Submission {
+        explicit Submission(Calculation&& expression) noexcept : item(std::move(expression)) {}
+        Calculation item;
+        bool active=true;
+        std::string original, failure;
+        std::vector<int> bars;
+        std::bitset<limit> dots;
+        int cursor=0;
+        std::vector<SavedDraft> undo, redo;
+    };
+    std::optional<Submission> submission;
+    void restore_submission(bool undoable);
     SavedDraft snapshot() const;
     void remember_edit();
     void remove_row(size_t index,SavedDraft& undo);

@@ -3,7 +3,7 @@
 #include "editor.hpp"
 
 namespace openpicalc::ui {
-enum class RowKind { draft, expression, answer, message };
+enum class RowKind { draft, expression, answer, message, submitted, progress };
 struct SheetLine {
     RowKind kind;
     size_t index;

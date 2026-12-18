@@ -1549,8 +1549,10 @@ void catalog_checks() {
 #include "history_undo.hpp"
 #include "response_probe.hpp"
 #include "short_taps.hpp"
+#include "submission.hpp"
 
 int main() {
+    submission_checks();
     edit_selection_checks();
     history_undo_checks();
     response_probe_checks();

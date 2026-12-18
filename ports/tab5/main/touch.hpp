@@ -1,6 +1,7 @@
 #pragma once
 bool touch_begin();
 void touch_poll();
+bool touch_evaluating();
 void touch_status(bool ready);
 bool touch_digit_timing();
 void touch_digit(bool ready,const char* command);

@@ -16,7 +16,13 @@ InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool lay
     if (toolbar.panel==Toolbar::Panel::status && previous!=toolbar.panel)
         return InputUpdate::read_status;
     const bool repaint_panel=previous!=Toolbar::Panel::closed || toolbar.open();
+    if (action=="Enter" || action=="Approx") {
+        if (editor.busy()) return repaint_panel ? InputUpdate::repaint : InputUpdate::none;
+        if (defer_submission && !editor.selection && !editor.input.empty())
+            return action=="Enter" ? InputUpdate::submit_exact : InputUpdate::submit_approx;
+    }
     if (action=="Angle") {
+        if (editor.busy()) return repaint_panel ? InputUpdate::repaint : InputUpdate::none;
         auto& session=Session::current();
         session.set_angle(session.angle()==Session::Angle::radians
                           ? Session::Angle::degrees : Session::Angle::radians);
