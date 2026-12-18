@@ -55,6 +55,7 @@ struct A164 {
         next_poll=us+10000;
     }
 private:
+    bool enter_held=false;
     int64_t next_poll=0, next_identity=0;
     unsigned hits=0,misses=0;
     void miss(int64_t us) {
@@ -64,6 +65,7 @@ private:
             attached=false;
             misses=0;
             modifiers=0;
+            enter_held=false;
         }
         next_poll=us+(attached ? 80000 : 200000);
     }
@@ -76,6 +78,12 @@ private:
             if (down) modifiers|=bit;
             else modifiers&=~bit;
             return {};
+        }
+        // A history recall or menu confirmation must not become a second
+        // action on the same press, even if Ctrl changes before key-up.
+        if ((raw&0x7f)==0x3d) {
+            if (down && enter_held) return {};
+            enter_held=down;
         }
         if (!down || (modifiers&alt)) return {};
         const bool shift=modifiers&aa, layer=modifiers&sym;

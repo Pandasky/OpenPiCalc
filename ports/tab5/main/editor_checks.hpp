@@ -102,24 +102,28 @@ inline const char* check_input_modes() {
     if (tick(890000,0xbd)!=InputUpdate::relayout || ed.selection || ed.input!="(1)/(3)+(1)/(6)" ||
         ed.cursor!=int(ed.input.size()) || !ed.result.empty() || ed.history.size()!=2)
         return "A164 history insertion";
-    tick(900000,0x3d); // Enter up
-    if (tick(910000,0xbd)!=InputUpdate::relayout || ed.error || !ed.input.empty() ||
+    int64_t now=890000;
+    auto event=[&](uint8_t raw) { return tick(now+=10000,raw); };
+    auto press=[&](uint8_t raw) { event(raw); event(raw&0x7f); };
+    auto undo=[&] { event(0xc0); press(0xc2); event(0x40); }; // Ctrl+Z
+    if (event(0xbd)!=InputUpdate::none || ed.history.size()!=2 || ed.input!="(1)/(3)+(1)/(6)")
+        return "held Enter after recall";
+    event(0x3d); // Enter up
+    if (event(0xbd)!=InputUpdate::relayout || ed.error || !ed.input.empty() ||
         ed.history.size()!=3 || ed.result!="1/2" || ed.history.back().approximate)
         return "Enter after Ctrl release";
-    tick(920000,0xc0); tick(930000,0xb9); tick(940000,0x40); // Ctrl+K
+    event(0x3d);
+    event(0xc0); press(0xb9); event(0x40); // Ctrl+K
     if (menu.panel!=Toolbar::Panel::catalog) return "Ctrl+K";
-    tick(950000,0xba); tick(960000,0xcb); tick(970000,0xcb); // L, down twice
-    tick(980000,0xbd);
-    if (menu.open() || ed.input!="log()" || ed.cursor!=4) return "catalog jump";
-    tick(990000,0x81); tick(1000000,0x8a); tick(1010000,0x8a); tick(1020000,0xbd);
+    press(0xba); press(0xcb); press(0xcb); // L, down twice
+    event(0xbd);
+    if (menu.open() || ed.input!="log()" || ed.cursor!=4 ||
+        event(0xbd)!=InputUpdate::none || ed.error) return "catalog jump";
+    event(0x3d);
+    press(0x81); press(0x8a); press(0x8a); press(0xbd);
     if (ed.error || ed.result!="2") return "A164 log";
 
     // Keep using the simulated dock. No further submissions are needed.
-    int64_t now=1020000;
-    auto event=[&](uint8_t raw) { tick(now+=10000,raw); };
-    auto press=[&](uint8_t raw) { event(raw); event(raw&0x7f); };
-    auto undo=[&] { event(0xc0); press(0xc2); event(0x40); }; // Ctrl+Z
-    event(0x3d); // Enter up
     const auto rows=ed.history.size();
     for (auto raw:{0x81,0x82,0x8c,0x83,0x84}) press(raw); // 12+34
     event(0xb1); press(0xca); press(0xca); event(0x31); // Hold Aa for two Left presses.

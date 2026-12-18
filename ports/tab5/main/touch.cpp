@@ -499,7 +499,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
     // Timestamp the successful driver handoff, not a physical scanout.
     if (dirty) digits.submitted();
     const uint32_t submitted_at=epoch();
-    page_ring.submit(index,submitted_at);
+    page_ring.submit(index,submitted_at,progress ? progress->disabled(view(),keys) : openpicalc::BusyKeys{});
     recovery.submitted(submitted_at);
     // Both blink phases belong to one scene. An edit or a slide invalidates the previous pair.
     if (dirty) for (auto& old:pages) old.current=false;
@@ -612,17 +612,24 @@ void begin_capture() {
     if (!capturing) digits.invalidate();
 }
 
-void handle_press(int x,int y,bool simulate,int64_t sampled=0) {
-    const bool timed=probe.waiting() && !toolbar.open() && !recovery.missing() &&
-                     !editor.input.empty() && !editor.selection && keys.hit(view(),x,y)=="Enter";
-    if (timed) probe.begin(simulate ? Source::sim : Source::touch,esp_timer_get_time(),epoch());
-    const bool submit=!simulate && ((!editor.input.empty() && keys.hit(view(),x,y)=="Enter") ||
-        (view().approximate_button().contains(x,y) && editor.can_approximate()));
+void handle_press(int x,int y,bool simulate,uint32_t sampled_frame,int64_t sampled=0) {
+    const auto key=y<view().bar() ? view().header_hit(x,y) : keys.hit(view(),x,y);
+    const bool submit=!simulate && ((!editor.input.empty() && key=="Enter") ||
+        (key=="Approx" && editor.can_approximate()));
     const bool measure=digits.recording() && !simulate &&
         openpicalc::tab5::numeric_draft(router,view()) &&
-        openpicalc::tab5::digit_key(keys.hit(view(),x,y));
+        openpicalc::tab5::digit_key(key);
     // Submission may start a second draft, but cannot replace an unshown edit.
     if (digits.recording() && !measure && (!submit || digits.pending())) digits.invalidate();
+    if (!simulate && !toolbar.open() && !recovery.missing() &&
+        page_ring.blocks_touch(sampled_frame,x,y)) {
+        // Consume the entire contact, even if a ready frame arrives mid-press.
+        wait_release=true;
+        return;
+    }
+    const bool timed=probe.waiting() && !toolbar.open() && !recovery.missing() &&
+                     !editor.input.empty() && !editor.selection && key=="Enter";
+    if (timed) probe.begin(simulate ? Source::sim : Source::touch,esp_timer_get_time(),epoch());
     auto press=[&] { return router.touch_down(view(),x,y,recovery.missing()); };
     const auto response=measure ? digits.dispatch(sampled,false,press) : press();
     wait_release=response.wait_release;
@@ -721,6 +728,8 @@ static void finish_capture(const openpicalc::tab5::TouchSampler::Batch& batch,bo
 }
 
 static void poll_input() {
+    // A refresh interrupt can retire the grey frame during the touch read.
+    const uint32_t sampled_frame=epoch();
     int x=0,y=0;
     if (probe.active) probe.scan(esp_timer_get_time());
     bool down;
@@ -746,7 +755,7 @@ static void poll_input() {
         if (down) { probe={}; end_trial(); return; }
         if (probe.waiting()) {
             const auto target=view().key(5,4,keys.columns());
-            handle_press(target.x+target.w/2,target.y+target.h/2,true);
+            handle_press(target.x+target.w/2,target.y+target.h/2,true,sampled_frame);
         }
         return;
     }
@@ -764,7 +773,7 @@ static void poll_input() {
         drag=Drag::none;
         // A different input before a queued frame invalidates the measurement.
         if (probe.needs_frame()) probe={};
-        handle_press(x,y,false,sampled);
+        handle_press(x,y,false,sampled_frame,sampled);
         return;
     }
     if (recovery.missing() || !view().paper().contains(press_x,press_y)) return;

@@ -1284,7 +1284,9 @@ void keyboard_dock_checks() {
     Editor ed;
     InputRouter router{ed,soft,bar};
     auto tick=[&](int64_t us) {
-        device.poll(us,bus,[&](const std::string& action){ router.dispatch(action,device.attached); });
+        auto update=InputUpdate::none;
+        device.poll(us,bus,[&](const std::string& action){ update=router.dispatch(action,device.attached); });
+        return update;
     };
     tick(0); bus.addr=0x6d; bus.version=0xff; tick(200000);
     bus.version=1; bus.mode=7; tick(400000);
@@ -1297,9 +1299,9 @@ void keyboard_dock_checks() {
     tick(690000);
     check(!bar.open() && ed.input=="factor()" && ed.cursor==7 && ed.history.empty(),
           "A164 Ctrl+K F Enter only inserts the factor template");
-    bus.events={0xc3,0x43,0x96,0x82,0xa0,0x8b,0x81,0x9a,0xbd};
+    bus.events={0xc3,0x43,0x96,0x82,0xa0,0x8b,0x81,0x9a,0xbd,0x3d};
     tick(700000);
-    check(ed.input=="factor(x^(2)-1)" && ed.history.empty() && bus.events.size()==1,
+    check(ed.input=="factor(x^(2)-1)" && ed.history.empty() && bus.events.size()==2,
           "queue drains at most eight events per poll and ignores release");
     tick(710000);
     check(ed.history.size()==1 && portrait.history.size()==1 &&
@@ -1341,7 +1343,7 @@ void keyboard_dock_checks() {
     tick(770000);
     check(ed.selection && !ed.selection->answer && ed.selection->index==0 && ed.input.empty(),
           "A164 arrows select the original instead of the decimal answer");
-    bus.events={0xbd,0x3d};
+    bus.events={0xbd,0xbd,0x3d}; // Repeated down before release
     tick(780000);
     check(!ed.selection && ed.input=="(1)/(3)+(1)/(6)" && ed.fraction_bars.size()==2 &&
           ed.cursor==int(ed.input.size()) && ed.history.size()==1,
@@ -1350,6 +1352,38 @@ void keyboard_dock_checks() {
     tick(790000);
     check(ed.history.size()==2 && !ed.history.back().approximate && ed.result=="1/2",
           "A164 next Enter evaluates the original exactly");
+
+    router.defer_submission=true;
+    bus.events={0xbb,0x3b,0xbd,0x3d,0xbd,0x3d};
+    check(tick(800000)==InputUpdate::submit_exact && ed.input=="(1)/(2)" && ed.history.size()==2,
+          "two complete Enter taps in one poll recall and request evaluation");
+    auto request=ed.begin_submission(false);
+    check(request.has_value(),"start pending evaluation from the keyboard");
+    bus.events={0x87,0x87,0xc0,0xbd}; // Repeated digits, then Ctrl+Enter while busy.
+    check(tick(810000)==InputUpdate::none && ed.input=="77" && ed.busy(),
+          "busy Ctrl+Enter preserves repeated digits");
+    ed.finish_submission(openpicalc::Session::current().evaluate(*request));
+    tick(820000); // An empty poll is not a release.
+    bus.events={0x40,0xbd};
+    check(tick(830000)==InputUpdate::none && ed.input=="77" && ed.history.size()==3,
+          "holding Enter across completion and Ctrl release cannot submit a draft");
+    bus.events={0xc1,0x3d,0x41,0xc0,0xbd}; // Enter up under Alt, then Ctrl+Enter.
+    check(tick(840000)==InputUpdate::submit_approx,
+          "release under Alt rearms the next physical Ctrl+Enter");
+    bus.addr=0;
+    tick(930000); // One bad identity check preserves the held key.
+    bus.addr=0x6d;
+    bus.events={0x40,0xbd};
+    check(tick(1010000)==InputUpdate::none && device.attached,
+          "a transient dock read failure is not a key release");
+    bus.addr=0;
+    tick(1260000); tick(1340000); tick(1420000);
+    check(!device.attached,"confirmed unplug while Enter is held");
+    bus.addr=0x6d;
+    tick(1620000); tick(1700000);
+    bus.events={0xbd,0x3d};
+    check(tick(1710000)==InputUpdate::submit_exact && device.attached,
+          "reconnecting the dock accepts the first Enter after a lost release");
 }
 
 void approximation_checks() {

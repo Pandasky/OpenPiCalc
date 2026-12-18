@@ -1,8 +1,16 @@
 #pragma once
 
+#include "../../../ui/keyboard.hpp"
 #include <cstdint>
 
 namespace openpicalc {
+// Keep the hit areas of the frame sent to the display. On a page switch
+// part of the previous Enter can already map to Del in the next layout.
+struct BusyKeys {
+    ui::Bounds enter{}, approx{};
+    bool contains(int x,int y) const { return enter.contains(x,y) || approx.contains(x,y); }
+};
+
 // A fresh submission can wait briefly for its answer. Let the first new
 // edit through immediately without flashing the Enter key on a short job.
 class SubmissionFeedback {
@@ -11,6 +19,13 @@ public:
     void edited() { show_edits=true; }
     bool defer_frame() const { return deadline && !show_edits; }
     bool dim_enter() const { return deadline==0; }
+    BusyKeys disabled(const ui::Workspace& view,const ui::Keyboard& keys) const {
+        BusyKeys result;
+        result.approx=view.approximate_button();
+        if (dim_enter() && !view.physical && keys.page()!=ui::Keyboard::Page::catalog)
+            result.enter=view.key(ui::Keyboard::rows-1,keys.columns()-1,keys.columns());
+        return result;
+    }
     // An early edit may already have consumed the dirty frame. Request
     // exactly one more paint when the busy indicator becomes visible.
     bool reveal(int64_t now) {
@@ -56,14 +71,22 @@ public:
         int fallback=-1;
         for (int offset=1; offset<3; ++offset) {
             const int page=(submitted+offset)%3;
-            if (!retired[page] || epoch-retired_at[page]>=2) {
+            if (!in_use(page,epoch)) {
                 if (preferred<0 || page==preferred) return page;
                 if (fallback<0) fallback=page;
             }
         }
         return fallback;
     }
-    void submit(int page,uint32_t epoch_after_request) {
+    // A completed job can leave a disabled key on the panel while its
+    // replacement waits for a free buffer or for the display to scan it.
+    bool blocks_touch(uint32_t epoch,int x,int y) const {
+        for (int page=0;page<3;++page)
+            if (in_use(page,epoch) && disabled[page].contains(x,y)) return true;
+        return false;
+    }
+    void submit(int page,uint32_t epoch_after_request,BusyKeys keys={}) {
+        disabled[page]=keys;
         retired[submitted]=true;
         retired_at[submitted]=epoch_after_request;
         submitted=page;
@@ -71,6 +94,10 @@ public:
         submitted_at=epoch_after_request;
     }
 private:
+    bool in_use(int page,uint32_t epoch) const {
+        return page==submitted || (retired[page] && epoch-retired_at[page]<2);
+    }
+    BusyKeys disabled[3];
     int submitted=0; // IDF starts scanning framebuffer 0.
     bool started=false;
     bool retired[3]={};

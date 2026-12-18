@@ -13,6 +13,66 @@ void submission_checks() {
     };
     const Workspace portrait{720,1280,false}, wide{1280,720,true};
     {
+        Editor ed;
+        Keyboard keys;
+        Toolbar bar;
+        InputRouter router{ed,keys,bar,true};
+        openpicalc::DisplayPages pages;
+        openpicalc::SubmissionFeedback job(0);
+        const auto enter=portrait.key(5,4,keys.columns());
+        const auto approx=portrait.approximate_button();
+        uint32_t epoch=UINT32_MAX-1;
+        auto tap=[&](Bounds box) {
+            const int x=box.x+box.w/2, y=box.y+box.h/2;
+            if (pages.blocks_touch(epoch,x,y)) return TouchResponse{Update::none,true};
+            return router.touch_down(portrait,x,y);
+        };
+        type(ed,"1/3+1/6");
+        auto request=ed.begin_submission(false);
+        check(job.reveal(80000),"show the busy keyboard before completing the request");
+        auto show=[&](openpicalc::BusyKeys blocked={}) {
+            const int index=pages.writable(epoch);
+            check(index>=0,"a free display buffer is available");
+            pages.submit(index,epoch,blocked);
+        };
+        show(job.disabled(portrait,keys));
+        ed.finish_submission(calculate(request));
+        check(pages.writable(epoch)<0 && !ed.busy() && ed.result=="1/2",
+              "the result can be ready before another frame is writable");
+        tap(portrait.key(2,0,keys.columns()));
+        const auto exact=tap(enter), decimal=tap(approx);
+        check(exact.update==Update::none && exact.wait_release &&
+              decimal.update==Update::none && decimal.wait_release && ed.input=="7",
+              "touches on still-dimmed keys never submit the next draft");
+        ++epoch;
+        show();
+        ++epoch;
+        check(tap(enter).wait_release && tap(approx).wait_release &&
+              tap(portrait.tab(1)).update==Update::repaint,
+              "one racing refresh keeps the guard while keyboard tabs work");
+        const auto letters=portrait.key(5,5,keys.columns());
+        const Bounds edge{enter.x,enter.y,letters.x-enter.x,enter.h};
+        check(keys.hit(portrait,edge.x,edge.y)=="Del" && tap(edge).wait_release && ed.input=="7",
+              "the left edge of the previous Enter cannot delete the new draft");
+        check(keys.hit(portrait,letters.x,letters.y)=="Enter" && tap(letters).wait_release &&
+              tap(portrait.key(0,0,keys.columns())).update==Update::relayout && ed.input=="7a",
+              "letters can be typed without activating a still-disabled Enter");
+        show();
+        ++epoch;
+        check(tap(letters).update==Update::submit_exact && tap(approx).update==Update::submit_approx &&
+              ed.history.size()==1,"release on retirement across wrap even with a newer edit frame");
+        openpicalc::SubmissionFeedback quick(0);
+        quick.edited();
+        ++epoch;
+        show(quick.disabled(portrait,keys));
+        check(tap(letters).update==Update::submit_exact && tap(approx).wait_release,
+              "early edit shows disabled Approx without delaying an undimmed Enter");
+        keys.select("Functions");
+        check(!job.disabled(portrait,keys).contains(enter.x,enter.y) &&
+              job.disabled(wide,keys).contains(wide.approximate_button().x,0),
+              "Functions has no hidden Enter target and landscape protects Approx");
+    }
+    {
         openpicalc::SubmissionFeedback normal(500);
         check(normal.defer_frame() && !normal.reveal(80499) && !normal.dim_enter(),
               "short submissions keep the last frame and green Enter");
