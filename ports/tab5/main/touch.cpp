@@ -25,6 +25,7 @@
 #include <cstring>
 #include <iterator>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -74,7 +75,7 @@ bool IRAM_ATTR refresh_done(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_
 uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
-    bool initialized=false;
+    bool initialized=false, enter_dimmed=false;
     bool undo_available=false, redo_available=false, approx_available=false;
     uint8_t modifiers=0;
     Session::Angle angle=Session::Angle::radians;
@@ -100,7 +101,8 @@ Keyboard keys;
 InputRouter router{editor,keys,toolbar,true};
 openpicalc::tab5::EvaluationTask calculation;
 Session::Angle saved_angle=Session::Angle::radians;
-int64_t progress_at=0, digit_baseline=0;
+std::optional<openpicalc::SubmissionFeedback> progress;
+int64_t digit_baseline=0;
 Session::Angle display_angle() {
     return calculation.busy() ? saved_angle : Session::current().angle();
 }
@@ -313,13 +315,15 @@ void slide(int dy) {
     dirty |= next!=scroll;
     scroll=next;
 }
-void draw_key(int row,int col) {
+constexpr uint32_t disabled_fill=0x304856u, disabled_ink=0x859da8u;
+void draw_key(int row,int col,bool dim_enter) {
     const char* key=keys.label(row,col);
     if (!*key) return;
     auto box=view().key(row,col,keys.columns());
     int x=box.x+3, y=box.y+3, kw=box.w-6, kh=box.h-6;
-    bool enter=std::strcmp(key,"Enter")==0;
-    screen.fillRoundRect(x,y,kw,kh,8,enter ? accent : 0x273d49u);
+    const bool enter=std::strcmp(key,"Enter")==0;
+    const uint32_t fill=enter ? (dim_enter ? disabled_fill : accent) : 0x273d49u;
+    screen.fillRoundRect(x,y,kw,kh,8,fill);
     int cx=x+kw/2, cy=y+kh/2;
     if (std::strcmp(key,"*")==0) {
         draw_times(cx,cy,9,ink);
@@ -337,7 +341,7 @@ void draw_key(int row,int col) {
         return;
     }
     int size=std::strlen(key)>4 ? 2 : 3;
-    const uint32_t color=enter ? bg : ink;
+    const uint32_t color=enter ? (dim_enter ? disabled_ink : bg) : ink;
     label(screen,key,x+(kw-int(std::strlen(key))*6*size)/2,y+(kh-8*size)/2,size,color);
 }
 void draw_tabs() {
@@ -388,8 +392,8 @@ void draw_bar(Session::Angle unit,bool approx_available) {
     }
     const auto button=view().approximate_button();
     screen.fillRoundRect(button.x+3,button.y+5,button.w-6,button.h-10,8,
-                         approx_available ? accent : 0x304856u);
-    draw_approx(button.x+button.w/2,cy,17,approx_available ? bg : 0x859da8u);
+                         approx_available ? accent : disabled_fill);
+    draw_approx(button.x+button.w/2,cy,17,approx_available ? bg : disabled_ink);
     label(screen,unit_name(unit),w-159,cy-12,3,ink);
     screen.drawRoundRect(w-59,cy-12,34,24,3,ink);
     screen.fillRect(w-24,cy-5,3,10,ink);
@@ -461,10 +465,15 @@ bool present(const Session::Angle* snapshot=nullptr) {
             bool refresh=!page.initialized || page.keys!=keys.page();
             if (refresh || page.undo_available!=editor.can_undo() || page.redo_available!=editor.can_redo())
                 draw_tabs();
-            if (refresh) {
+            const bool dim_enter=progress && progress->dim_enter();
+            if (refresh)
                 screen.fillRect(0,view().keys_top(),screen.width(),screen.height()-view().keys_top(),bg);
+            if (refresh || page.enter_dimmed!=dim_enter) {
                 for (int r=0;r<Keyboard::rows;++r)
-                    for (int c=0;c<keys.columns();++c) draw_key(r,c);
+                    for (int c=0;c<keys.columns();++c)
+                        if (refresh || std::strcmp(keys.label(r,c),"Enter")==0)
+                            draw_key(r,c,dim_enter);
+                page.enter_dimmed=dim_enter;
             }
         }
         if (toolbar.open()) {
@@ -559,11 +568,11 @@ static void apply_update(InputUpdate update) {
             } else {
                 // Suppress a brief status flash on short requests. The first
                 // edit of the new draft can still be painted immediately.
-                progress_at=esp_timer_get_time()+80000;
+                progress.emplace(esp_timer_get_time());
             }
         }
         update=InputUpdate::relayout;
-    } else if (update!=InputUpdate::none) progress_at=0;
+    } else if (progress && update!=InputUpdate::none) progress->edited();
     if (update==InputUpdate::read_status) {
         stop_sampling(); // Voltage and the touch controller share I2C1.
         read_voltage();
@@ -789,7 +798,7 @@ static void finish_evaluation() {
     // Never repeat a completed expression, even if layout needs a retry.
     const bool ok=value.ok;
     editor.finish_submission(std::move(value));
-    progress_at=0;
+    progress.reset();
     if (!ok || editor.error) digits.invalidate();
     if (probe.needs_frame()) probe.dispatched(esp_timer_get_time(),ok && !editor.error);
     if (held && view().paper().contains(press_x,press_y)) wait_release=true;
@@ -809,7 +818,8 @@ void touch_poll() {
         poll_input();
         if (held || was_held || before!=taps) blink.restart(esp_timer_get_time());
         finish_evaluation();
-        if ((!calculation.busy() || esp_timer_get_time()>=progress_at) &&
+        if (progress && progress->reveal(esp_timer_get_time())) dirty=true;
+        if ((!progress || !progress->defer_frame()) &&
             present() && !calculation.busy() && probe.needs_frame())
             probe.submitted(esp_timer_get_time(),epoch(),last_render_us);
         if (timing_index>=0 && !probe.active && !calculation.busy()) {

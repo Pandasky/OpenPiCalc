@@ -3,6 +3,26 @@
 #include <cstdint>
 
 namespace openpicalc {
+// A fresh submission can wait briefly for its answer. Let the first new
+// edit through immediately without flashing the Enter key on a short job.
+class SubmissionFeedback {
+public:
+    explicit SubmissionFeedback(int64_t started) : deadline(started+80000) {}
+    void edited() { show_edits=true; }
+    bool defer_frame() const { return deadline && !show_edits; }
+    bool dim_enter() const { return deadline==0; }
+    // An early edit may already have consumed the dirty frame. Request
+    // exactly one more paint when the busy indicator becomes visible.
+    bool reveal(int64_t now) {
+        if (!deadline || now<deadline) return false;
+        deadline=0;
+        return true;
+    }
+private:
+    int64_t deadline;
+    bool show_edits=false;
+};
+
 // A rebuilt worksheet may still be waiting for a writable page or for DMA.
 // Ignore queued input until the first restored frame has reached the screen.
 class WorksheetRecovery {

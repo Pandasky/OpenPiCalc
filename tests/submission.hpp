@@ -13,6 +13,19 @@ void submission_checks() {
     };
     const Workspace portrait{720,1280,false}, wide{1280,720,true};
     {
+        openpicalc::SubmissionFeedback normal(500);
+        check(normal.defer_frame() && !normal.reveal(80499) && !normal.dim_enter(),
+              "short submissions keep the last frame and green Enter");
+        check(normal.reveal(80500) && !normal.defer_frame() && normal.dim_enter() &&
+              !normal.reveal(90000),"long submission reveals Enter's busy color once");
+        openpicalc::SubmissionFeedback early(500);
+        early.edited();
+        check(!early.defer_frame() && !early.reveal(20000) && !early.dim_enter(),
+              "typing before the deadline does not delay the next draft or flash Enter");
+        check(early.reveal(80501) && early.dim_enter(),
+              "an early edit still gets a repaint at the busy deadline");
+    }
+    {
         Editor ed;
         Keyboard keys;
         Toolbar bar;
