@@ -21,6 +21,8 @@
 
 [板端诊断](../ports/tab5/main/editor_checks.hpp)在 `472e51e` 上运行 `python tests/tab5_ui_status.py COM7 --editor-test`，得到 [`HISTORY 100/32 PASS` 和 `M2EDIT PASS`](../tests/results/tab5-m2-regression-472e51e.txt)。这覆盖满窗口下失败题与越界查询的处理。上表三组独立输入序列仍只记录了 Windows 结果。
 
+[跨历史窗口的会话检查](../tests/session_stability.md#变量与函数越过历史窗口)覆盖变量、函数、最近答案、原式和失败恢复。主机 54 步通过，下次在专用 Tab5 测试会话中运行同一序列。
+
 ### 工作表写入失败（主机故障注入已通过，真机待验证）
 
 Giac 成功后，工作表未能写入历史时显示 `Done, not saved`。草稿可编辑，重排不会重复执行。工作表可见后，用户主动再次提交会重新求值。[复现步骤](../tests/session_stability.md#求值完成后工作表写入失败)区分了主机的工作表故障注入和板端的扫描器测试。
