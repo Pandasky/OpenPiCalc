@@ -53,11 +53,11 @@ Giac 成功后，工作表未能写入历史时显示 `Done, not saved`。草稿
 - [触屏验收](../README.md#历史分式选区的板端验证)已确认可从历史原式 `12/35` 单独调回分子或分母。另待实测超宽分式在竖屏显示为多行时，从开头的括号向右短拖至首位数字，接入 A164 后检查该数字是否仍高亮。
 - [主机回归](../tests/m2.cpp)覆盖两端缩选、反向扩选、嵌套分式、旋转、根号和长答案。[故障注入](../tests/session_history.cpp)覆盖首次分配失败后重试。[共用诊断](../ports/tab5/main/editor_checks.hpp)在 `MODES SIM PASS` 内用模拟按键从两段分式中取出首尾数字，插入既有草稿并撤销。`9f44c35` 已在 Tab5 执行 `python tests/tab5_ui_status.py COM7 --editor-test`，见[板端记录](../tests/results/tab5-m2-regression-9f44c35.txt)。实体键盘插拔和组合键单独验收。
 
-### 历史根式拖选
+### 历史根式选取
 
 [根号选取检查](../tests/m2.cpp)覆盖正反向拖动、单独取数、只选根号、选取未完成的根式、嵌套、分式、换行与撤销。主机和 Tab5 共用 [check_radical_recall](../ports/tab5/main/editor_checks.hpp)，用 `√9+1` 检查从左钩开始和从数字开始分别得到 `3` 和 `9`。串口 `:editcheck` 输出 `RADICAL RECALL PASS` 表示模拟选区与求值通过。[Tab5 固件 08e58ed 的自动检查](../tests/session_stability.md#tab5-历史根式自动检查-08e58ed)通过，用户实测能选中整条原式，手指难以准确拖取根式或单个数字，两项均未通过。
 
-新增 [Select 端点微调](../README.md#触屏精确选取)，保留点选和横拖。主机与板端共用 check_touch_endpoints，用触屏按钮坐标调回根式和数字。实际点按另行验收。
+[Select 端点微调](../README.md#触屏精确选取)已通过 [Tab5 触屏验收](../tests/session_stability.md#tab5-触屏验收-dd4a91d)。在原式 `√9+1` 上全程点按，即可分别调回 `√9` 和 `9`。保留原有横拖，主机和板端用 `check_touch_endpoints` 回归这两条点按路径。
 
 ### 待讨论的编辑操作
 
