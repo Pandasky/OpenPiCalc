@@ -310,7 +310,9 @@ struct Typesetter {
         } else if (v.kind==radical) {
             for (int i=v.a;i<v.a+5;++i) stop(i,x+(i-v.a)*3,y,v.scale,i==v.a);
             stroke(x,y,4,0,v.a); stroke(x+4,y,4,v.down-1,v.a);
-            stroke(x+8,y+v.down-1,6,-v.down-v.up+2,v.a);
+            constexpr int knee=8;
+            stroke(x+knee,y+v.down-1,6,-v.down-v.up+2,v.a);
+            view.marks.back().hook_left=knee;
             stroke(x+14,y-v.up+1,v.w-15,0,v.a);
             field(boxes[v.children[0]],v.a,v.b,v.b,x+16,y,"Fill the radicand");
             place(v.children[0],x+16,y);

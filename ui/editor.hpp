@@ -124,13 +124,25 @@ private:
     void insert_text(const std::string& text,int back,const std::vector<int>& bars,size_t history_prefix=0);
 };
 
+// Layout and hit-testing use the same half-open pixel bounds.
+struct Bounds {
+    int x,y,w,h;
+    bool contains(int px,int py) const { return px>=x && px<x+w && py>=y && py<y+h; }
+};
+
 struct Mark {
     enum Kind : unsigned char { letter, dot, times, line, slot } kind;
     char character;
     unsigned char run=0; // Zero identifies structural characters outside editable runs.
+    unsigned char hook_left=0; // Rising stroke of a radical: distance to the hook's left edge.
     int x, y, w, h, font_px, source;
+    Bounds hook_bounds() const {
+        // The rising stroke runs from the bottom of the hook to its top.
+        if (!hook_left) return {};
+        return {x-hook_left,y+h,hook_left+w+1,1-h};
+    }
     bool highlightable() const {
-        return kind==letter || kind==dot || kind==times || (kind==line && h==0);
+        return kind==letter || kind==dot || kind==times || (kind==line && (h==0 || hook_left));
     }
     Mark(Kind k,int x,int y,int w,int h,int font,char c,int offset=-1)
         : kind(k),character(c),x(x),y(y),w(w),h(h),font_px(font),source(offset) {}

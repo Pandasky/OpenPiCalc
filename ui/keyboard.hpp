@@ -3,11 +3,6 @@
 #include "catalog.hpp"
 
 namespace openpicalc::ui {
-// Layout and hit-testing use the same half-open pixel bounds.
-struct Bounds {
-    int x,y,w,h;
-    bool contains(int px,int py) const { return px>=x && px<x+w && py>=y && py<y+h; }
-};
 struct Workspace {
     int width,height;
     bool physical;

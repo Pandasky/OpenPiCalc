@@ -882,6 +882,67 @@ void recall_integrity_checks() {
     }
 }
 
+void radical_selection_checks() {
+    for (const auto& display:{Workspace{720,1280,false},Workspace{1280,720,true}}) {
+        const auto issue=openpicalc::diagnostics::check_radical_recall(display.width,display.paper_height());
+        check(!issue,issue ? issue : "confirming the radical gives 3 and confirming only its digit gives 9");
+        auto extract=[&](const std::string& text,bool answer,int start,int end,
+                         const std::string& expected,bool reverse=false) {
+            Editor ed;
+            ed.history.emplace_back(answer ? "x" : text,answer ? text : "4");
+            const auto sheet=compose(ed,display.width,display.paper_height());
+            const auto& line=row(sheet,answer ? RowKind::answer : RowKind::expression);
+            auto point=[&](int pos,bool right) {
+                for (const auto& m:line.math.marks) if (m.source==pos) {
+                    if (m.kind==Mark::line && m.h==0)
+                        return std::make_pair(line.x+m.x+(right ? 12 : 2),line.axis+m.y);
+                    if (m.kind==Mark::letter)
+                        return std::make_pair(line.x+m.x+(right ? m.w-2 : 1),line.axis+m.y+m.h/2);
+                }
+                check(false,"missing radical selection endpoint");
+                return std::make_pair(0,0);
+            };
+            auto a=point(start,false), b=point(end,true);
+            if (!line.math.rows.empty())
+                check(a.second>line.axis,"select a radical after a line break");
+            if (reverse) std::swap(a,b);
+            check(sheet.tap(ed,a.first,a.second) && line.selected(ed) &&
+                  line.select_range(ed,a.first,a.second,b.first,b.second),"drag across a selected history row");
+            ed.press("Enter");
+            if (expected.empty()) {
+                check(ed.error && ed.result=="Select a complete expression" && ed.input.empty() &&
+                      !ed.can_undo(),"an incomplete radical never becomes a bare digit");
+                return;
+            }
+            check(!ed.error && ed.input==expected && ed.cursor==int(expected.size()) && ed.history.size()==1,
+                  "only the selected root or digits enter the draft");
+            ed.press("Undo");
+            check(ed.input.empty() && ed.history.size()==1,"undo root insertion without deleting history");
+        };
+        extract("sqrt(9)+1",false,0,5,"sqrt(9)",true);
+        extract("sqrt(2)+1",true,0,5,"sqrt(2)");
+        extract("sqrt(81)+1",false,5,6,"81");
+        extract("sqrt(81)+1",false,0,5,"");
+        extract("sqrt(9)+1",false,0,0,"");
+        extract("sqrt(9/4)+1",false,0,7,"sqrt((9)/(4))");
+        extract("sqrt(sqrt(81))+1",false,5,11,"sqrt(81)");
+        extract("sqrt(sqrt(81))+1",false,0,11,"sqrt(sqrt(81))",true);
+        const std::string prefix(57,'2');
+        extract(prefix+"+sqrt(9)",false,58,63,"sqrt(9)");
+    }
+
+    Editor mixed;
+    mixed.history.emplace_back("sqrt(9)+1","4");
+    mixed.press("Up"); mixed.press("Up");
+    mixed.press("Shift+Left"); mixed.press("Shift+Left"); mixed.press("Enter");
+    check(!mixed.error && mixed.input=="sqrt(9)","skip hidden closing delimiter of a complete radical");
+    mixed.press("Undo"); mixed.press("Up"); mixed.press("Up");
+    for (int i=0;i<4;++i) mixed.press("Shift+Left");
+    mixed.press("Enter");
+    check(mixed.error && mixed.input.empty() && mixed.result=="Select a complete expression",
+          "the radical sign alone cannot insert the first letter of its function name");
+}
+
 void fraction_selection_checks() {
     for (bool left:{true,false}) {
         Editor ed;
@@ -937,17 +998,6 @@ void fraction_selection_checks() {
         ed.press("Enter");
         check(ed.result=="9/5" && ed.history.size()==2,"inner fraction evaluates only after confirmation");
     }
-
-    Editor mixed;
-    mixed.history.emplace_back("sqrt(9)+1","4");
-    mixed.press("Up"); mixed.press("Up");
-    mixed.press("Shift+Left"); mixed.press("Shift+Left"); mixed.press("Enter");
-    check(!mixed.error && mixed.input=="sqrt(9)","skip hidden closing delimiter of a complete radical");
-    mixed.press("Undo"); mixed.press("Up"); mixed.press("Up");
-    for (int i=0;i<4;++i) mixed.press("Shift+Left");
-    mixed.press("Enter");
-    check(mixed.error && mixed.input.empty() && mixed.result=="Select a complete expression",
-          "the radical sign alone cannot insert the first letter of its function name");
 
     Editor wide;
     const std::string numerator="123456789012345678901234567890";
@@ -1635,6 +1685,7 @@ int main() {
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
     check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
     fraction_selection_checks();
+    radical_selection_checks();
     history_selection_checks();
     recall_integrity_checks();
     check(!openpicalc::diagnostics::check_expand_recall(1280,300),"expand a recalled factorization through the catalog and Undo");

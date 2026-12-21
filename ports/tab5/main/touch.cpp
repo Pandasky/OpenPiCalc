@@ -184,7 +184,10 @@ constexpr uint32_t highlight=0x22685fu;
 void highlight_marks(const SheetLine& line,int axis,int begin,int end) {
     for (const auto& mark:line.math.marks) {
         if (mark.source<begin || mark.source>=end || !mark.highlightable()) continue;
-        if (mark.kind==Mark::line)
+        if (mark.hook_left) {
+            const auto box=mark.hook_bounds();
+            screen.fillRect(line.x+box.x,axis+box.y,box.w,box.h,highlight);
+        } else if (mark.kind==Mark::line)
             screen.fillRect(line.x+mark.x,axis+mark.y-1,mark.w,3,highlight);
         else
             screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
@@ -1257,6 +1260,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("DRAFTWRAP result=1");
+        if (auto issue=openpicalc::diagnostics::check_radical_recall(screen.width(),view().paper_height())) {
+            printf("ERROR M2EDIT %s\n",issue);
+            return;
+        }
+        puts("RADICAL RECALL PASS");
         if (auto issue=openpicalc::diagnostics::check_history_windows(screen.width(),view().paper_height())) {
             printf("ERROR M2EDIT history %s\n",issue);
             return;

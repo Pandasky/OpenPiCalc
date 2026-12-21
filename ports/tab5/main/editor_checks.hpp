@@ -334,6 +334,37 @@ inline const char* prepare_recall_history(ui::Editor& editor) {
     return nullptr;
 }
 
+inline const char* check_radical_recall(int width,int height) {
+    using namespace ui;
+    for (bool whole:{true,false}) {
+        Editor ed;
+        for (auto key:{"sqrt","9","Next","+","1","Enter"}) ed.press(key);
+        if (ed.error || ed.result!="4" || ed.history.size()!=1 || ed.history.back().input!="sqrt(9)+1")
+            return "radical setup";
+        const auto sheet=compose(ed,width,height);
+        auto line=std::find_if(sheet.lines.begin(),sheet.lines.end(),
+                               [](const SheetLine& l){ return l.kind==RowKind::expression; });
+        if (line==sheet.lines.end()) return "missing radical row";
+        const auto& marks=line->math.marks;
+        auto digit=std::find_if(marks.begin(),marks.end(),
+                                [](const Mark& m){ return m.kind==Mark::letter && m.character=='9'; });
+        if (digit==marks.end()) return "missing radicand";
+        const int start=line->x+(whole ? 8 : digit->x+1);
+        const int end=line->x+digit->x+digit->w-2, y=line->axis;
+        if (end-start<8 || !sheet.tap(ed,start,y) || !line->selected(ed) ||
+            !line->select_range(ed,start,y,end,y) || !ed.selection ||
+            ed.selection->begin()!=(whole ? 0 : 5) ||
+            ed.selection->end()!=6) return "radical range";
+        ed.press("Enter");
+        if (ed.error || ed.selection || ed.input!=(whole ? "sqrt(9)" : "9") ||
+            ed.cursor!=int(ed.input.size()) || ed.history.size()!=1) return "radical insertion";
+        ed.press("Enter");
+        if (ed.error || ed.result!=(whole ? "3" : "9") || ed.history.size()!=2)
+            return "radical evaluation";
+    }
+    return nullptr;
+}
+
 // Check the actual session, then recall an editable row already evicted from Giac.
 inline const char* check_history_windows(int width,int height) {
     ui::Editor editor;
