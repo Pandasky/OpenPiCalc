@@ -17,7 +17,8 @@ def status(draft="", taps=None, history=1, tick=1):
     return (f"M2 720x1280 touch=attached taps={taps} page=[123 + -] input=[{draft}] "
             f"result=[{'' if draft else '1/2'}] history={history} latest={'compact' if draft else 'large'} "
             f"pages=3 refresh={100 + tick} frames={20 + tick} scroll=0 pan=0 render_us=1200 "
-            f"caret=on paints={10 + tick} keyboard=touch angle=RAD history_setup=1 timing=1").encode()
+            f"caret=on paints={10 + tick} calc_busy=0 status_panel=closed status_busy_count=0 "
+            f"keyboard=touch angle=RAD history_setup=1 timing=1").encode()
 
 
 READY = [(":ui", status()), (":timing read", b"TIMING off")]

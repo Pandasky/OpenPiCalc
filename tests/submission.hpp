@@ -99,9 +99,18 @@ void submission_checks() {
         auto request=ed.begin_submission(false);
         type(ed,"sin(30)");
         const int cursor=ed.cursor;
+        openpicalc::StatusPanelTrace trace;
+        trace.submitted(bar,true);
+        auto reported=[&](std::string_view state,unsigned visits) {
+            return trace.state()==state && trace.busy_visits()==visits;
+        };
         check(ed.busy() && header(40).update==Update::read_status &&
               bar.panel==Toolbar::Panel::status && bar.focus==0,
               "open Status while preparing the next trigonometry question");
+        check(reported("closed",0),"an unsubmitted status panel does not count as visible");
+        trace.submitted(bar,true);
+        trace.submitted(bar,true);
+        check(reported("busy",1),"consecutive busy panel frames count once");
         const auto pending=pick(0);
         check(pending.wait_release && bar.panel==Toolbar::Panel::status && bar.focus==0,
               "a locked Angle row must leave Status open");
@@ -114,9 +123,15 @@ void submission_checks() {
         check(bar.panel==Toolbar::Panel::status && bar.focus==3 && pick(0).wait_release && bar.focus==3,
               "touching a locked unit does not move focus away from Close");
         router.dispatch("Enter",true);
-        check(!bar.open() && header(140).wait_release && header(40).update==Update::read_status,
+        trace.submitted(bar,true);
+        check(!bar.open() && reported("closed",1) && header(140).wait_release &&
+              header(40).update==Update::read_status,
               "Close and reopening Status remain available during evaluation");
+        trace.submitted(bar,true);
         ed.finish_submission(calculate(request));
+        check(reported("busy",2),"completion alone does not retire the submitted busy panel");
+        trace.submitted(bar,false);
+        check(reported("ready",2),"the ready frame keeps the busy count for a later query");
         check(cas.angle()==Session::Angle::radians && ed.history.size()==1 &&
               ed.history.back().answer=="1/2" && ed.input=="sin(30)" && ed.cursor==cursor &&
               bar.panel==Toolbar::Panel::status && bar.focus==0,

@@ -1170,6 +1170,30 @@ void input_routing_checks() {
 
     auto& session=openpicalc::Session::current();
     const auto original=session.angle();
+    for (const auto& view:{touch,wide}) {
+        const auto unit=view.angle_button(), info=view.status_button();
+        check(unit.x==view.width-182 && unit.x+unit.w==info.x && info.x==view.width-82 &&
+              info.x+info.w==view.width && unit.y==0 && info.y==0 &&
+              unit.h==view.bar() && info.h==view.bar(),"angle and status fill adjacent header targets");
+        for (int y:{0,view.bar()-1})
+            check(view.header_hit(unit.x-1,y).empty() && view.header_hit(unit.x,y)=="Angle" &&
+                  view.header_hit(info.x-1,y)=="Angle" && view.header_hit(info.x,y)=="Status" &&
+                  view.header_hit(view.width-1,y)=="Status" && view.header_hit(view.width,y).empty(),
+                  "angle and status meet without overlap or dead pixels");
+        check(view.header_hit(info.x,-1).empty() && view.header_hit(info.x,view.bar()).empty(),
+              "status ends at the worksheet");
+        auto open_status=[&] { return router.touch_down(view,info.x,0).update; };
+        router.dispatch("Catalog",view.physical);
+        router.dispatch("Down",view.physical);
+        const int focus=bar.focus;
+        check(open_status()==Update::repaint && bar.panel==Panel::catalog && bar.focus==focus,
+              "a header tap cannot replace the catalog or request a voltage reading");
+        router.dispatch("Escape",view.physical);
+        check(open_status()==Update::read_status && bar.panel==Panel::status &&
+              router.touch_down(view,view.width-1,view.bar()-1).update==Update::repaint &&
+              !bar.open() && session.angle()==original && ed.input=="7" && ed.cursor==1 &&
+              ed.history.empty(),"opening and closing status preserves angle and draft");
+    }
     const auto status=router.touch_down(wide,wide.width-40,wide.bar()/2);
     check(status.wait_release && status.update==Update::read_status && bar.panel==Panel::status &&
           router.dispatch("Down",true)==Update::repaint && router.dispatch("Up",true)==Update::repaint,

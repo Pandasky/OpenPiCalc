@@ -43,6 +43,23 @@ private:
     bool show_edits=false;
 };
 
+// Record driver handoffs only. Repainting an open panel is not another visit.
+class StatusPanelTrace {
+public:
+    void submitted(const ui::Toolbar& bar,bool angle_locked) {
+        const bool visible=bar.panel==ui::Toolbar::Panel::status;
+        const bool next_busy=visible && angle_locked;
+        if (next_busy && !busy) ++busy_count;
+        busy=next_busy;
+        open=visible;
+    }
+    const char* state() const { return !open ? "closed" : busy ? "busy" : "ready"; }
+    unsigned busy_visits() const { return busy_count; }
+private:
+    unsigned busy_count=0;
+    bool open=false, busy=false;
+};
+
 // A rebuilt worksheet may still be waiting for a writable page or for DMA.
 // Ignore queued input until the first restored frame has reached the screen.
 class WorksheetRecovery {

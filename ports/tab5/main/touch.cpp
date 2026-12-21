@@ -66,6 +66,7 @@ void read_voltage() {
 }
 lgfx::Panel_DSI* dpi=nullptr;
 openpicalc::DisplayPages page_ring;
+openpicalc::StatusPanelTrace status_panel;
 void* buffers[3]={};
 uint32_t refresh_epoch=0;
 bool IRAM_ATTR refresh_done(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_t*,void*) {
@@ -394,10 +395,13 @@ void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked) {
     screen.fillRoundRect(button.x+3,button.y+5,button.w-6,button.h-10,8,
                          approx_available ? accent : disabled_fill);
     draw_approx(button.x+button.w/2,cy,17,approx_available ? bg : disabled_ink);
-    label(screen,unit_name(unit),w-159,cy-12,3,angle_locked ? disabled_ink : ink);
-    screen.drawRoundRect(w-59,cy-12,34,24,3,ink);
-    screen.fillRect(w-24,cy-5,3,10,ink);
-    label(screen,"i",w-48,cy-8,2,accent);
+    const auto angle=view().angle_button();
+    const auto status=view().status_button();
+    label(screen,unit_name(unit),angle.x+(angle.w-54)/2,cy-12,3,angle_locked ? disabled_ink : ink);
+    const int cx=status.x+status.w/2;
+    screen.drawRoundRect(cx-18,cy-12,34,24,3,ink);
+    screen.fillRect(cx+17,cy-5,3,10,ink);
+    label(screen,"i",cx-7,cy-8,2,accent);
 }
 void draw_panel(Session::Angle unit,bool angle_locked) {
     for (int i=0;i<toolbar.count();++i) {
@@ -503,6 +507,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
     if (dirty) digits.submitted();
     const uint32_t submitted_at=epoch();
     page_ring.submit(index,submitted_at,blocked);
+    status_panel.submitted(toolbar,blocked.angle_locked);
     recovery.submitted(submitted_at);
     // Both blink phases belong to one scene. An edit or a slide invalidates the previous pair.
     if (dirty) for (auto& old:pages) old.current=false;
@@ -549,12 +554,13 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u keyboard=%s angle=%s digit_timing=1 delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u calc_busy=%d status_panel=%s status_busy_count=%u keyboard=%s angle=%s digit_timing=1 delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
            editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,
            static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
+           int(calculation.busy()),status_panel.state(),status_panel.busy_visits(),
            dock.attached ? "A164" : "touch",unit_name(display_angle()));
 }
 bool touch_evaluating() { return calculation.busy(); }

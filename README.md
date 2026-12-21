@@ -204,6 +204,8 @@ Tab5 的草稿、历史原式和答案超过可用宽度时自动换行。优先
 
 编辑器和排版在 `ui/`。Tab5 的[工作表求值任务](docs/ARCHITECTURE.md#工作表提交和下一题草稿)和串口共用 `core/session.hpp` 中的会话。工作表求值期间，串口可读 `:ui` 和 `:timing read`，提交算式会收到 `ERROR calculation busy`。板端显示和触摸驱动使用 [M5GFX 0.3.1](https://github.com/m5stack/M5GFX/releases/tag/0.3.1)。构建脚本首次获取固定版本并核对压缩包 SHA-256，已有本地源码时可离线重建。
 
+验证状态面板时可在串口发送 `:ui`。`calc_busy=1` 表示工作表正在求值。`status_panel` 记录最近一次成功提交给显示驱动的画面，取值为 `closed`（未打开状态面板）、`busy`（显示 `Angle (busy)`）或 `ready`（显示 `Angle`）。`status_busy_count` 从开机起累计进入 `busy` 的次数，连续重绘只计一次。测试前后对比计数即可确认是否提交过忙碌画面，实际显示效果仍需看屏幕。
+
 首个点屏版本沿用 M1 的 20 MHz PSRAM，真机在刷新显示时连续报告 `lcd.dsi.dpi: can't fetch data from external memory fast enough`。M2 使用 Tab5 示例中的 200 MHz 配置。ESP-IDF 5.4.2 在此芯片上要求打开 `CONFIG_IDF_EXPERIMENTAL_FEATURES` 才能选择该频率，构建时使用独立的 `build/tab5/sdkconfig-m2`。[Tab5 官方配置](https://github.com/m5stack/M5Tab5-UserDemo/blob/main/platforms/tab5/sdkconfig)
 
 升级到本版时，先按下文“单题内存错误恢复”说明重建两端 Giac 库。在 VS Code 的 PowerShell 终端，下面三条命令依次运行电脑编辑测试、生成 ESP32-P4 镜像和读取已刷 M2 的设备状态。状态中的 `keyboard` 是当前输入模式，`page` 是保留的触摸键盘页，`taps` 是本次启动后收到的触屏按下次数，`input` 和 `result` 是当前屏幕对应的原始文本。

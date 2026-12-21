@@ -46,8 +46,8 @@ std::string_view Workspace::header_hit(int x,int y) const {
     if (x<72) return "Menu";
     if (x<315) return "Scratchpad";
     if (approximate_button().contains(x,y)) return "Approx";
-    if (x>=width-82) return "Status";
-    if (x>=width-182) return "Angle";
+    if (status_button().contains(x,y)) return "Status";
+    if (angle_button().contains(x,y)) return "Angle";
     return {};
 }
 int Toolbar::entries() const {
