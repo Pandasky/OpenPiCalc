@@ -399,9 +399,11 @@ void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked) {
     const auto status=view().status_button();
     label(screen,unit_name(unit),angle.x+(angle.w-54)/2,cy-12,3,angle_locked ? disabled_ink : ink);
     const int cx=status.x+status.w/2;
-    screen.drawRoundRect(cx-18,cy-12,34,24,3,ink);
-    screen.fillRect(cx+17,cy-5,3,10,ink);
-    label(screen,"i",cx-7,cy-8,2,accent);
+    // Keep the status shortcut distinct from the angle toggle, even during evaluation.
+    screen.fillRect(status.x,cy-16,2,32,0x466572u);
+    screen.fillCircle(cx,cy,19,accent);
+    screen.fillCircle(cx,cy-9,3,bg);
+    screen.fillRect(cx-2,cy-2,5,13,bg);
 }
 void draw_panel(Session::Angle unit,bool angle_locked) {
     for (int i=0;i<toolbar.count();++i) {

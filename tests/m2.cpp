@@ -1218,6 +1218,17 @@ void input_routing_checks() {
     check(!start.wait_release && start.update==Update::none && !ed.selection &&
           tap_expression()==Update::repaint && expr.selected(ed) && ed.input.empty(),
           "a worksheet press waits for release and selection preserves row geometry");
+    for (const auto& view:{touch,wide}) {
+        const auto info=view.status_button();
+        auto tap_info=[&] { return router.touch_down(view,info.x+info.w/2,info.y+info.h/2); };
+        const auto opened=tap_info();
+        check(opened.wait_release && opened.update==Update::read_status && bar.panel==Panel::status &&
+              bar.focus==0 && expr.selected(ed),"tap the info icon without losing the selected expression");
+        const auto closed=tap_info();
+        check(closed.wait_release && closed.update==Update::repaint && !bar.open() &&
+              session.angle()==original && expr.selected(ed) && ed.result=="6" && ed.history.size()==1,
+              "tap the same icon to close without changing the angle or worksheet");
+    }
     check(router.cancel_selection()==Update::repaint && !ed.selection &&
           router.cancel_selection()==Update::none,"drag cancels the history highlight only once");
     check(tap_expression()==Update::repaint && down(touch.tab(3)).update==Update::none &&
