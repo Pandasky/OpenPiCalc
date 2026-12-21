@@ -515,12 +515,12 @@ bool Editor::history_key(const std::string& key) {
         selection.reset();
         return true;
     }
+    // If insertion throws, retrying Enter must still target this selection,
+    // even when a valid draft could otherwise be submitted.
+    const bool confirm=key=="Enter";
+    if (confirm) insert_selection(selected);
     selection.reset();
-    if (key=="Enter") {
-        insert_selection(selected);
-        return true;
-    }
-    return false;
+    return confirm;
 }
 
 std::optional<std::string> Editor::begin_submission(bool approximate) {

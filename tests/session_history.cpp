@@ -28,12 +28,13 @@ struct alignas(std::max_align_t) Header { std::size_t bytes; };
 std::size_t live=0;
 // Deny one real C++ allocation at a selected stage of the host-only test.
 const giac::vecteur *inputs=nullptr, *outputs=nullptr;
-enum class Fail { none, next, evaluating, printing, saving, restoring };
+enum class Fail { none, next, evaluating, printing, saving, restoring, after };
+int successes_left=0;
 Fail failure=Fail::none;
 }
 
 void* operator new(std::size_t size) {
-    if (failure==Fail::next ||
+    if (failure==Fail::next || (failure==Fail::after && successes_left--==0) ||
         (failure==Fail::evaluating && inputs->size()==33 && outputs->size()==32) ||
         (failure==Fail::printing && inputs->size()==33 && outputs->size()==33)) {
         failure=Fail::none;
@@ -122,6 +123,75 @@ void check_selection_failure() {
     require(!ed.error && ed.input=="7+5" && ed.cursor==3 && ed.history.size()==1,
             "retry inserted the wrong fraction field");
     std::puts("PASS history selection allocation failure, retry and reuse");
+}
+
+// Interrupt each allocation in the confirmation, with the same deferred Enter
+// routing as the device. A retry must never submit the old draft.
+void check_recall_failure() {
+    using namespace openpicalc::ui;
+    enum class Way { touch, keyboard, tap };
+    int denied=0;
+    for (auto way:{Way::touch,Way::keyboard,Way::tap}) {
+        const bool physical=way==Way::keyboard;
+        const Workspace view=physical ? Workspace{1280,720,true} : Workspace{720,1280,false};
+        for (bool whole:{false,true}) for (int n=0;;++n) {
+            Editor ed;
+            Keyboard keys;
+            Toolbar bar;
+            InputRouter route{ed,keys,bar,true};
+            if (whole) {
+                ed.history.emplace_back("1/3+1/6","1/2");
+                ed.press("Up");
+            } else {
+                ed.history.emplace_back("sqrt(9)+1","4");
+                for (auto k:{"7","+","2","Left","Up","Up"}) ed.press(k);
+                ed.move_history_edge(Editor::Edge::end,-1);
+                ed.move_history_edge(Editor::Edge::end,-1);
+                ed.move_history_edge(Editor::Edge::start,1);
+                require(ed.selection && ed.selection->begin()==5 && ed.selection->end()==6,"digit setup");
+            }
+            const auto before=*ed.selection;
+            auto sheet=compose(ed,view.width,view.paper_height());
+            auto confirm=[&] {
+                if (physical) return route.dispatch("Enter",true);
+                if (way==Way::touch) {
+                    auto b=view.key(5,4,keys.columns());
+                    return route.touch_down(view,b.x+b.w/2,b.y+b.h/2).update;
+                }
+                for (const auto& row:sheet.lines)
+                    if (row.selected(ed)) return route.tap(sheet,row.x+1,row.axis);
+                return InputUpdate::none;
+            };
+            successes_left=n;
+            failure=Fail::after;
+            try {
+                auto action=confirm();
+                failure=Fail::none;
+                require(n>0 && action==InputUpdate::relayout && !ed.error,"uninterrupted confirmation");
+                break;
+            } catch (const std::bad_alloc&) {
+                require(failure==Fail::none,"unexpected failure during selection confirmation");
+            }
+            ++denied;
+            require(ed.selection && ed.selection->index==before.index && ed.selection->answer==before.answer &&
+                    ed.selection->anchor==before.anchor && ed.selection->focus==before.focus &&
+                    ed.input==(whole ? "" : "7+2") && ed.cursor==(whole ? 0 : 2) &&
+                    ed.history.size()==1 && !ed.error && ed.can_undo()==!whole && !ed.can_redo(),
+                    "failed insertion lost the selected range or changed the original draft");
+            require(route.dispatch("Enter",physical,true)==InputUpdate::relayout && ed.selection,
+                    "a hidden selection must survive the recovery input");
+            sheet=vertical_sheet(ed,view.width,view.paper_height());
+            require(confirm()==InputUpdate::relayout && !ed.error && !ed.selection && ed.history.size()==1 &&
+                    ed.input==(whole ? "(1)/(2)" : "7+92") && ed.cursor==(whole ? 7 : 3) &&
+                    ed.fraction_bars==(whole ? std::vector<int>{3} : std::vector<int>{}),
+                    "retry did not insert the intended range exactly once");
+            ed.press("Undo");
+            require(ed.input==(whole ? "" : "7+2") && ed.cursor==(whole ? 0 : 2) &&
+                    ed.fraction_bars.empty() && ed.can_redo() && ed.history.size()==1,
+                    "undo did not restore the draft before the failed insertion");
+        }
+    }
+    std::printf("PASS %d allocation failures during history recall, redraw, retry and Undo\n",denied);
 }
 
 void check_delete_undo_failure() {
@@ -404,6 +474,7 @@ int main(int argc,char** argv) {
         std::puts("PASS 256 repeated scanner failures followed by ans()");
 #ifdef OPENPICALC_OOM_TEST
         check_selection_failure();
+        check_recall_failure();
         check_delete_undo_failure();
         check_save_failure(ctx,"v:=10^80","1"+std::string(79,'0')+"1");
         check_save_failure(ctx,"v:=0","1");
