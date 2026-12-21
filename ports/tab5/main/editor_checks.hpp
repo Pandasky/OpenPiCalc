@@ -357,7 +357,7 @@ inline const char* check_touch_endpoints() {
             tap(portrait.select_button())!=InputUpdate::repaint ||
             route.selection_tools(portrait)!=SelectionTools::open) return "open Select";
         for (int end:{8,6}) {
-            if (tap(portrait.selection_key(3))!=InputUpdate::repaint || !ed.selection ||
+            if (tap(portrait.selection_key(3))!=InputUpdate::reveal_edge || !ed.selection ||
                 ed.selection->begin()!=0 || ed.selection->end()!=end)
                 return "move End left";
         }
@@ -404,6 +404,55 @@ inline const char* check_radical_recall(int width,int height) {
         if (ed.error || ed.result!=(whole ? "3" : "9") || ed.history.size()!=2)
             return "radical evaluation";
     }
+    return nullptr;
+}
+
+// Simulate the portrait endpoint controls with the same UI and Giac as the device.
+inline const char* check_selection_edges() {
+    using namespace ui;
+    const Workspace view{720,1280,false};
+    Editor ed;
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter route{ed,keys,bar};
+    auto tap=[&](Bounds b) { return route.touch_down(view,b.x+b.w/2,b.y+b.h/2).update; };
+    auto edge=[&](int i) { return tap(view.selection_key(i)); };
+    for (auto key:{"logBase","2","Next","8","Enter"}) ed.press(key);
+    if (ed.error || ed.result!="3") return "log setup";
+    ed.press("Up"); ed.press("Up");
+    tap(view.select_button());
+    edge(3); edge(3);
+    if (!ed.history_selected(6) || ed.history_selected(4) || ed.history_focus_source()!=3)
+        return "log order";
+    edge(2);
+    edge(1); edge(1); edge(1);
+    ed.press("Enter");
+    if (!ed.error || !ed.input.empty() || ed.result!="Select a complete expression")
+        return "partial log";
+    ed.press("Clear");
+    ed.press("Up"); ed.press("Up");
+    ed.press("Shift+Left"); ed.press("Shift+Left"); ed.press("Shift+Left");
+    for (int i=0;i<3;++i) ed.move_history_edge(Editor::Edge::start,1);
+    ed.press("Enter");
+    if (ed.error || ed.input!="2" || ed.history.size()!=1) return "log base";
+    for (auto key:{"Clear","2","Power","1","5","0","0","Enter"}) ed.press(key);
+    if (ed.error || ed.result.size()!=452) return "long answer setup";
+    const int height=view.paper_height();
+    const auto sheet=compose(ed,view.width,height);
+    const auto line=std::find_if(sheet.lines.begin(),sheet.lines.end(),
+                                 [](const SheetLine& l){return l.kind==RowKind::answer;});
+    if (line==sheet.lines.end() || line->math.rows.empty() ||
+        route.tap(sheet,line->x+line->math.width-8,line->axis+line->math.rows.back().bottom-8)
+            !=InputUpdate::repaint) return "answer tap";
+    tap(view.select_button());
+    if (edge(1)!=InputUpdate::reveal_edge) return "start action";
+    const int shift=sheet.history_focus_delta(ed,height);
+    if (shift<=0 || line->axis+line->math.rows.front().top+shift!=0 ||
+        sheet.history_focus_delta(ed,height,shift)!=0) return "start scroll";
+    if (edge(3)!=InputUpdate::reveal_edge) return "end action";
+    const int back=sheet.history_focus_delta(ed,height,shift);
+    if (back>=0 || line->axis+line->math.rows.back().bottom+shift+back!=height)
+        return "end scroll";
     return nullptr;
 }
 

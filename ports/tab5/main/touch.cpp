@@ -184,14 +184,11 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
 constexpr uint32_t highlight=0x22685fu;
 void highlight_marks(const SheetLine& line,int axis,int begin,int end) {
     for (const auto& mark:line.math.marks) {
-        if (mark.source<begin || mark.source>=end || !mark.highlightable()) continue;
-        if (mark.hook_left) {
-            const auto box=mark.hook_bounds();
-            screen.fillRect(line.x+box.x,axis+box.y,box.w,box.h,highlight);
-        } else if (mark.kind==Mark::line)
-            screen.fillRect(line.x+mark.x,axis+mark.y-1,mark.w,3,highlight);
-        else
-            screen.fillRect(line.x+mark.x,axis+mark.y,mark.w,mark.h,highlight);
+        if (!mark.highlightable()) continue;
+        if (line.kind==RowKind::draft ? mark.source<begin || mark.source>=end
+                                      : !editor.history_selected(mark.source)) continue;
+        const auto box=mark.highlight_bounds();
+        screen.fillRect(line.x+box.x,axis+box.y,box.w,box.h,highlight);
     }
 }
 
@@ -622,6 +619,11 @@ static void apply_update(InputUpdate update) {
     if (update==InputUpdate::read_status) {
         stop_sampling(); // Voltage and the touch controller share I2C1.
         read_voltage();
+    }
+    if (update==InputUpdate::reveal_edge) {
+        // slide(0) keeps the visible-only layout. Build the retained sheet
+        // only when a clipped endpoint actually needs a scroll.
+        slide(sheet.history_focus_delta(editor,view().paper_height(),retained ? scroll : 0));
     }
     if (update==InputUpdate::relayout) worksheet();
     else if (update!=InputUpdate::none) dirty=true;
@@ -1300,6 +1302,11 @@ void touch_editor_test(bool ready) {
             return;
         }
         puts("RADICAL RECALL PASS");
+        if (auto issue=openpicalc::diagnostics::check_selection_edges()) {
+            printf("ERROR M2EDIT selection %s\n",issue);
+            return;
+        }
+        puts("SELECTION EDGES PASS");
         if (auto issue=openpicalc::diagnostics::check_history_windows(screen.width(),view().paper_height())) {
             printf("ERROR M2EDIT history %s\n",issue);
             return;

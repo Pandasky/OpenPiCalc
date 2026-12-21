@@ -59,6 +59,8 @@ Giac 成功后，工作表未能写入历史时显示 `Done, not saved`。草稿
 
 [Select 端点微调](../README.md#触屏精确选取)已通过 [Tab5 触屏验收](../tests/session_stability.md#tab5-触屏验收-dd4a91d)。在原式 `√9+1` 上全程点按，即可分别调回 `√9` 和 `9`。保留原有横拖，主机和板端用 `check_touch_endpoints` 回归这两条点按路径。
 
+[对数和长答案选区](../README.md#触屏精确选取)已加入主机回归。`tests/log_selection.hpp` 覆盖底数、真数、嵌套对数、残缺选区和横竖屏切换，`tests/selection_scroll.hpp` 检查首尾跨屏、局部遮挡、可见时保持原位和手动滚动。主机与固件共用 `check_selection_edges`，在新版固件执行 `--editor-test` 时检查 `SELECTION EDGES PASS`。实际点按与 A164 实物操作单独验收。
+
 ### 待讨论的编辑操作
 
 以下均在 `7b12ae8` 的电脑编辑器或保留相同路径的开发版上复现。表中建议尚未实现。测试起点为 Scratchpad 的空计算行，x 未赋值。

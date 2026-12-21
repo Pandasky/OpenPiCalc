@@ -4,9 +4,10 @@
 #include "worksheet.hpp"
 
 namespace openpicalc::ui {
-// Repaint keeps the current sheet and scroll position. Relayout rebuilds it.
+// Repaint keeps the sheet and scroll position. Reveal moves just enough to
+// expose the active selection edge. Relayout rebuilds the worksheet.
 // Entering the status panel also needs a fresh platform reading before repaint.
-enum class InputUpdate { none, repaint, relayout, read_status, submit_exact, submit_approx };
+enum class InputUpdate { none, repaint, reveal_edge, relayout, read_status, submit_exact, submit_approx };
 
 enum class SelectionTools { hidden, available, open };
 

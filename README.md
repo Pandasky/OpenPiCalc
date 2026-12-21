@@ -150,6 +150,19 @@ Tab5 在 `1/` 后插入选中的 `2·x` 会得到 `1/(2·x)`，光标在右括�
 
 也可以再点同一个历史项确认插入。点草稿或上下滚动取消选区。用 A164 时，按 ↑ 两次选中刚提交的原式，再按两次 Aa+← 去掉末尾的 +1，按 Enter 插入根式。
 
+**对数选区**　用 Funcs 中的 logBase 输入底数 2，点 Next，再输入 8，按 Enter 得到 3。点历史原式 log₂(8)，打开 Select。每次从整项开始试一行。
+
+| 操作 | 高亮 | 按 Enter |
+|---|---|---|
+| 点三次「Start →」 | ₂(8) | 提示 `Select a complete expression`，保留草稿 |
+| 点三次「← End」，再点三次「Start →」 | 2 | 只插入底数 2 |
+| 点五次「Start →」，再点一次「← End」 | 8 | 只插入真数 8 |
+| 点 All | log₂(8) | 插入整个对数，再按 Enter 得到 3 |
+
+A164 用 ↑ 两次选中刚提交的原式，按两次 Aa+←，高亮应保留底数并去掉右括号和 8。超宽对数在窄屏按源文本折行。切屏保留选中的内容，恢复整项后按当前画面顺序微调。
+
+**长答案**　计算 `2^1500` 得到 452 位整数。点答案并打开 Select，视窗保持原位。点一次「Start →」，应能看到开头 `350746`，首位 3 退出高亮。再点一次「← End」，应能看到末尾 `549376`，最后的 6 退出高亮。调整的一端已完全可见时，工作表保持不动。A164 通过 Aa+方向键调整选区时也会露出正在移动的一端。
+
 A164 由 Tab5 平台层读取 Ext.Port1，使用外部 I²C 0，SDA G0、SCL G1，默认地址 `0x6D`。每 200 ms 探测一次，间隔至少 80 ms 两次检查地址寄存器、固件版本及模式，必要时选择 Normal 模式并读回，再检查队列长度。连接后每次最多读 8 个事件。连续 3 次通信失败才恢复触屏，失败后间隔 80 ms 重试。检测靠寄存器特征，使用自定义地址的键盘不会被识别。[官方 A164 引脚与地址](https://docs.m5stack.com/zh_CN/tab5/Tab5_Keyboard) · [官方寄存器](https://github.com/m5stack/M5Unit-KEYBOARD/blob/main/src/unit/unit_Tab5Keyboard.hpp) · [按键矩阵](https://github.com/m5stack/M5Unit-KEYBOARD/blob/main/src/unit/unit_Tab5Keyboard.cpp)
 
 A164 上用 ↑↓ 选历史，Aa+←/→ 调整局部选区，Esc 取消，Enter 确认。Tab 前进到下一格，Ctrl+Del 清空，Ctrl+Z / Ctrl+Y 撤销与重做。Sym 加星号键输入普通除号，Ctrl 加星号键插入分式模板，Sym 加句点键输入逗号。按键组合和物理方向待 A164 实测。
@@ -229,7 +242,7 @@ Tab5 的草稿、历史原式和答案超过可用宽度时自动换行。优先
 
 将光标留在屏幕上并松开手，给状态命令加 `--caret-test` 可采样四次连续的亮暗切换。`caret` 记录最近一次提交画面的光标状态，`paints` 记录工作表绘制次数。两种画面准备好后，`frames` 随闪烁增加，`paints` 保持不变。
 
-在刚启动的设备上给最后一条命令加 `--editor-test`，可复测运算符和光标、展开模板、带空白的历史点按区域、撤销调回和分式光标恢复。诊断使用各自的临时草稿、板端键盘与工作表坐标，并在当前 Giac 会话求值。终端依次显示 `OPERATORS PASS`、`PRODUCT RECALL PASS`、`POLYNOMIAL PASS`、`M2EDIT expand=x^2-1`、`M2EDIT fraction=4/115`、`DRAFTWRAP result=1`、`HISTORY 100/32 PASS`、`MODES SIM PASS`、`APPROX PASS` 和 `M2EDIT PASS`。历史检查会填入 100 条记录，核对内核边界、调回最早分式、改分母、提交第 101 题、删除和接续求值。`DRAFTWRAP` 检查从答案续行调回、历史缩小和折行草稿的首位编辑。手指的实际命中感受需点屏验收。
+在刚启动的设备上给最后一条命令加 `--editor-test`，可复测运算符和光标、展开模板、带空白的历史点按区域、撤销调回和分式光标恢复。诊断使用各自的临时草稿、板端键盘与工作表坐标，并在当前 Giac 会话求值。终端依次显示 `OPERATORS PASS`、`PRODUCT RECALL PASS`、`POLYNOMIAL PASS`、`M2EDIT expand=x^2-1`、`M2EDIT fraction=4/115`、`DRAFTWRAP result=1`、`RADICAL RECALL PASS`、`SELECTION EDGES PASS`、`HISTORY 100/32 PASS`、`MODES SIM PASS`、`APPROX PASS`、`CATALOG PASS` 和 `M2EDIT PASS`。历史检查会填入 100 条记录，核对内核边界、调回最早分式、改分母、提交第 101 题、删除和接续求值。`DRAFTWRAP` 检查从答案续行调回、历史缩小和折行草稿的首位编辑。手指的实际命中感受需点屏验收。
 
 2026-12-15，用户在 Tab5 上完成自动化简版 `eeb6362` 的点屏验收。`2×x×3`、`2x+3x`、`x×x` 和 `2×(x+1)×3` 的结果依次为 `6·x`、`5·x`、`x²` 和 `6·(x+1)`。`factor(x²−1)` 保留分解形式。分别调回第一题的原式和答案，得到 `2·x·3` 和 `6·x`。板端编辑、光标、换行、Giac 六题和 11 项专项测试全部通过，滚动测试每秒提交 32.7 帧。[板端与电脑对照数据](tests/results/tab5-giac-forms-20261215.tsv)
 

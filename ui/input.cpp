@@ -2,6 +2,12 @@
 #include "../core/session.hpp"
 
 namespace openpicalc::ui {
+static InputUpdate edge_update(const HistorySelection& before,const Editor& editor) {
+    if (editor.selection && (before.anchor!=editor.selection->anchor ||
+                             before.focus!=editor.selection->focus)) return InputUpdate::reveal_edge;
+    return InputUpdate::repaint;
+}
+
 InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool layout_unavailable) {
     // The displayed warning hides the draft and focus. Consume the retry before
     // routing any action that could edit a selection or repeat a submission.
@@ -36,6 +42,11 @@ InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool lay
     }
     if (!action.empty()) {
         if (physical) {
+            if (editor.selection && (action=="Shift+Left" || action=="Shift+Right")) {
+                const auto before=*editor.selection;
+                editor.press(std::string(action));
+                return edge_update(before,editor);
+            }
             // Physical keys do not change the hidden touch keyboard's page.
             editor.press(std::string(action));
             return InputUpdate::relayout;
@@ -63,8 +74,13 @@ TouchResponse InputRouter::touch_down(const Workspace& view,int x,int y,bool lay
         // The selection strip temporarily covers the tabs, never the worksheet.
         for (int i=0;i<Workspace::selection_keys;++i) if (view.selection_key(i).contains(x,y)) {
             const auto key=Workspace::selection_strip[i];
-            if (key.step) editor.move_history_edge(key.edge,key.step);
-            else editor.select_history(editor.selection->index,editor.selection->answer);
+            if (key.step) {
+                const auto before=*editor.selection;
+                editor.move_history_edge(key.edge,key.step);
+                return {edge_update(before,editor),true};
+            }
+            const auto selected=*editor.selection;
+            editor.select_history(selected.index,selected.answer,selected.view_literal);
             return {InputUpdate::repaint,true};
         }
     }

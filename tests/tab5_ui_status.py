@@ -132,6 +132,7 @@ with device:
             "M2EDIT undo=8",
             "DRAFTWRAP result=1",
             "RADICAL RECALL PASS",
+            "SELECTION EDGES PASS",
             "HISTORY 100/32 PASS",
             "MODES SIM PASS",
             "APPROX PASS",
@@ -147,7 +148,7 @@ with device:
                 print(line, flush=True)
                 if line == event:
                     break
-                if line.startswith(("ERROR", "OOM", "task_wdt", "OpenPiCalc ready", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "RADICAL", "HISTORY", "APPROX", "CATALOG", "M2EDIT")):
+                if line.startswith(("ERROR", "OOM", "task_wdt", "OpenPiCalc ready", "MODES", "OPERATORS", "PRODUCT RECALL", "POLYNOMIAL", "DRAFTWRAP", "RADICAL", "SELECTION", "HISTORY", "APPROX", "CATALOG", "M2EDIT")):
                     raise SystemExit(f"Expected {event!r}, got {line!r}")
             else:
                 raise SystemExit(f"Timed out waiting for {event}")

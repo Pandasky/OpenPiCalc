@@ -38,7 +38,9 @@ struct Calculation {
 struct HistorySelection {
     size_t index;
     bool answer;
-    int anchor, focus; // Half-open range in the original expression or answer.
+    int anchor, focus; // Half-open display order, including invisible template positions.
+    bool literal=false; // Order in which the range was selected.
+    bool view_literal=false; // Current layout may differ after rotation.
     int begin() const { return anchor<focus ? anchor : focus; }
     int end() const { return anchor<focus ? focus : anchor; }
 };
@@ -58,12 +60,15 @@ struct Editor {
     std::optional<HistorySelection> selection;
     std::optional<DraftSelection> draft_selection;
     bool select_draft(int anchor,int focus,const Layout& layout);
-    void select_history(size_t index, bool answer);
+    void select_history(size_t index, bool answer,bool literal=false);
     enum class Edge { start, end };
     // Move one endpoint by a visible symbol (-1 or +1), keeping at least one selected.
     void move_history_edge(Edge edge,int step);
     // Null for plain selections where every offset is visible.
     const std::bitset<limit>* history_highlights();
+    int history_position(int source) const;
+    bool history_selected(int source) const;
+    int history_focus_source() const;
     bool latest_large = false;
     std::string input;
     std::vector<int> fraction_bars; // Slash offsets inserted by the Frac key.
@@ -121,6 +126,15 @@ private:
     void restore_edit(bool redo);
     void invalidate_last_answer() noexcept;
     std::optional<std::bitset<limit>> history_marks;
+    // Only the active selection needs a mapping for log(value,base).
+    // Nested calls are stored innermost first, in original source offsets.
+    struct LogSpan {
+        int open, comma, close;
+        int base_size() const { return close-comma-1; }
+        bool project(int& first,int& end,bool literal) const;
+    };
+    std::vector<LogSpan> history_logs;
+    int history_source(int position) const;
     void adjust_history_selection(bool left,std::optional<Edge> edge={});
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);
@@ -144,6 +158,10 @@ struct Mark {
         if (!hook_left) return {};
         return {x-hook_left,y+h,hook_left+w+1,1-h};
     }
+    Bounds highlight_bounds() const {
+        if (hook_left) return hook_bounds();
+        return kind==line ? Bounds{x,y-1,w,3} : Bounds{x,y,w,h};
+    }
     bool highlightable() const {
         return kind==letter || kind==dot || kind==times || (kind==line && (h==0 || hook_left));
     }
@@ -164,6 +182,7 @@ struct MathRow {
 };
 struct Layout {
     std::vector<MathRow,StorageAllocator<MathRow>> rows; // Empty for an ordinary single-line formula.
+    bool literal=false; // Template too wide to render in mathematical form.
     int plain_size=0; // Long text is drawn directly from the source, one visible row at a time.
     const MathRow* row_at(int y) const;
     std::vector<Mark,StorageAllocator<Mark>> marks;

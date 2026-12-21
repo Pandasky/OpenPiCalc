@@ -1746,6 +1746,8 @@ void catalog_checks() {
 
 #include "edit_selection.hpp"
 #include "history_undo.hpp"
+#include "log_selection.hpp"
+#include "selection_scroll.hpp"
 #include "response_probe.hpp"
 #include "short_taps.hpp"
 #include "submission.hpp"
@@ -1766,6 +1768,10 @@ int main() {
     check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
     fraction_selection_checks();
     endpoint_checks();
+    log_selection_checks();
+    selection_scroll_checks();
+    const auto edge_issue=openpicalc::diagnostics::check_selection_edges();
+    check(!edge_issue,edge_issue ? edge_issue : "shared log selection and long answer diagnostics");
     radical_selection_checks();
     history_selection_checks();
     recall_integrity_checks();

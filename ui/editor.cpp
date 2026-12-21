@@ -363,31 +363,75 @@ bool Editor::select_draft(int anchor,int focus,const Layout& layout) {
     return true;
 }
 
-void Editor::select_history(size_t index,bool answer) {
+void Editor::select_history(size_t index,bool answer,bool literal) {
     if (busy() || index>=history.size()) return;
     draft_selection.reset();
     const auto& item=history[index];
     const auto& text=answer ? item.answer : item.input;
     history_marks.reset();
-    selection=HistorySelection{index,answer,0,int(text.size())};
+    history_logs.clear();
+    selection=HistorySelection{index,answer,0,int(text.size()),literal,literal};
 }
 
-const std::bitset<Editor::limit>* Editor::history_highlights() {
-    if (!selection) return nullptr;
-    if (history_marks) return &*history_marks;
-    const auto& item=history[selection->index];
-    const std::string_view text=selection->answer ? item.answer : item.input;
+// Visually the base comes before the parenthesized value. Keep a slot for
+// the invisible comma immediately before the closing parenthesis, so offsets
+// outside each log (including its length) are unchanged.
+int Editor::history_position(int source) const {
+    if (!selection || selection->literal) return source;
+    for (const auto& log:history_logs) {
+        if (source<log.open || source>=log.close) continue;
+        if (source>log.comma) source-=log.comma+1-log.open;
+        else source+=log.base_size();
+    }
+    return source;
+}
 
-    // Only the active selection needs a map. Use unwrapped math so rotation
-    // cannot turn a selected delimiter back into an invisible character.
-    // Long answers are drawn as plain text and never need a per-character map.
-    if (text.size()>limit || text.find_first_of("(^")==text.npos) return nullptr;
-    const auto math=layout(text,true,32,selection->answer ? nullptr : &item.fraction_bars,true);
-    std::bitset<limit> visible;
-    for (const auto& m:math.marks)
-        if (m.highlightable()) visible.set(m.source);
-    history_marks=visible;
-    return &*history_marks;
+int Editor::history_source(int position) const {
+    if (!selection || selection->literal) return position;
+    for (auto it=history_logs.rbegin();it!=history_logs.rend();++it) {
+        if (position<it->open || position>=it->close) continue;
+        if (position<it->open+it->base_size()) position+=it->comma+1-it->open;
+        else position-=it->base_size();
+    }
+    return position;
+}
+
+bool Editor::history_selected(int source) const {
+    if (!selection || source<0) return false;
+    const int position=history_position(source);
+    return position>=selection->begin() && position<selection->end();
+}
+
+int Editor::history_focus_source() const {
+    if (!selection) return -1;
+    const bool start=selection->focus<selection->anchor;
+    int pos=start ? selection->begin() : selection->end()-1;
+    while (pos>=selection->begin() && pos<selection->end()) {
+        const int source=history_source(pos);
+        if (!history_marks || (*history_marks)[source]) return source;
+        pos+=start ? 1 : -1;
+    }
+    return -1;
+}
+
+// Map a visual selection back to one complete call or one of its fields.
+// A base and the visible parentheses together do not form a Giac argument.
+bool Editor::LogSpan::project(int& first,int& end,bool literal) const {
+    const int name=open-3; // log
+    if (end<=name || first>close || (first<=name && end>close)) return true;
+    if (literal) return (first>open && end<=comma) || (first>comma && end<=close);
+    const int paren=open+base_size();
+    if (first>=open && end<=paren) {
+        first+=comma+1-open;
+        end+=comma+1-open;
+    } else if (first>paren && end<=close-1) {
+        first-=base_size();
+        end-=base_size();
+    } else if (first==paren && end==close+1) {
+        first=open+1;
+        end=comma;
+    } else return false;
+    return true;
 }
 
 void Editor::move_history_edge(Edge edge,int step) {
@@ -405,7 +449,7 @@ void Editor::adjust_history_selection(bool left,std::optional<Edge> edge) {
         (edge==Edge::end && !left && range.end()==length)) return;
     const auto* visible=history_highlights();
     auto seek=[&](int pos,int step) {
-        while (visible && pos>=0 && pos<length && !(*visible)[pos]) pos+=step;
+        while (visible && pos>=0 && pos<length && !(*visible)[history_source(pos)]) pos+=step;
         return pos;
     };
 
@@ -421,7 +465,11 @@ void Editor::adjust_history_selection(bool left,std::optional<Edge> edge) {
     if (move_end) last=seek(last+step,step);
     else first=seek(first+step,step);
     if (first<0 || first>last || last>=length) return;
-    if (first==start && last==finish) { first=0; last=length-1; }
+    if (first==start && last==finish) {
+        first=0;
+        last=length-1;
+        range.literal=range.view_literal;
+    }
     range.anchor=move_end ? first : last+1;
     range.focus=move_end ? last+1 : first;
 }
@@ -436,6 +484,13 @@ void Editor::insert_selection(const HistorySelection& selected) {
     const auto& item=history[selected.index];
     std::string_view source=selected.answer ? item.answer : item.input;
     int begin=selected.begin(), end=selected.end();
+    for (auto it=history_logs.rbegin();it!=history_logs.rend();++it) {
+        if (!it->project(begin,end,selected.literal)) {
+            result="Select a complete expression";
+            error=true;
+            return;
+        }
+    }
     if ((begin!=0 || end!=int(source.size())) && source.size()<=limit &&
         source.find('(')!=std::string::npos) {
         const std::vector<int> no_bars;

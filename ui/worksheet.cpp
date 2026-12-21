@@ -112,14 +112,53 @@ Worksheet compose(const Editor& editor,int width,int height,int scroll) {
 Worksheet vertical_sheet(const Editor& editor,int width,int height) {
     return compose_rows(editor,width,height,0,true);
 }
-int Worksheet::reveal_selection(const Editor& editor,int height,int previous_scroll) const {
+int Worksheet::reveal_selection(Editor& editor,int height,int previous_scroll) const {
     int offset=std::clamp(previous_scroll,0,scroll_limit);
     for (const auto& line:lines) if (line.selected(editor)) {
+        // Keyboard navigation can select a row before it is laid out. Preserve
+        // the meaning of an existing partial selection across a rotation.
+        auto& range=*editor.selection;
+        const auto& record=editor.history[range.index];
+        const auto& text=range.answer ? record.answer : record.input;
+        range.view_literal=line.math.literal;
+        if (range.begin()==0 && range.end()==int(text.size())) range.literal=range.view_literal;
         if (line.bottom+offset>height) offset=height-line.bottom;
         if (line.top+offset<0) offset=-line.top;
         break;
     }
     return std::clamp(offset,0,scroll_limit);
+}
+int Worksheet::history_focus_delta(const Editor& editor,int height,int shift) const {
+    const int source=editor.history_focus_source();
+    if (source<0 || height<=0) return 0;
+    for (const auto& line:lines) if (line.selected(editor)) {
+        const auto& math=line.math;
+        const int axis=line.axis+shift;
+        // Keep an oversized symbol covering the viewport without bouncing
+        // between its top and bottom each time an endpoint moves.
+        auto delta=[&](int top,int bottom) {
+            const int a=-axis-top, b=height-axis-bottom;
+            return std::clamp(0,std::min(a,b),std::max(a,b));
+        };
+        if (math.plain_size) {
+            // Plain answers can be much longer than the editable input limit.
+            auto it=std::upper_bound(math.rows.begin(),math.rows.end(),source,
+                [](int pos,const MathRow& row){ return pos<row.end; });
+            if (it!=math.rows.end() && source>=it->begin) return delta(it->top,it->bottom);
+            return 0;
+        }
+        // A single visual row may contain many different fraction or power
+        // levels. Follow just the highlighted glyph, not the entire row.
+        int top=std::numeric_limits<int>::max(), bottom=std::numeric_limits<int>::min();
+        for (const auto& mark:math.marks) {
+            if (mark.source!=source || !mark.highlightable()) continue;
+            const auto bounds=mark.highlight_bounds();
+            top=std::min(top,bounds.y);
+            bottom=std::max(bottom,bounds.y+bounds.h);
+        }
+        return top<bottom ? delta(top,bottom) : 0;
+    }
+    return 0;
 }
 const SheetLine* Worksheet::row_at(int x,int y) const {
     for (const auto& line:lines) {
@@ -148,7 +187,7 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
     if (!contains(x1,y1) || (draft ? bool(editor.selection) : !selected(editor))) return false;
     // A wide template can wrap as literal source in portrait. Do not anchor
     // a drag to punctuation that will disappear when the same row fits again.
-    const auto* visible=!draft && !math.rows.empty() ? editor.history_highlights() : nullptr;
+    const auto* visible=draft ? nullptr : editor.history_highlights();
     // Use visible glyphs, including numerator and denominator on separate axes.
     auto nearest=[&](int px,int py,bool start) {
         const auto* row=math.row_at(py-axis);
@@ -190,8 +229,10 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
         return true;
     }
     if (from<0 || to<0) return false;
-    editor.selection->anchor=from+(from>to);
-    editor.selection->focus=to+(from<=to);
+    editor.selection->literal=editor.selection->view_literal=math.literal;
+    const int a=editor.history_position(from), b=editor.history_position(to);
+    editor.selection->anchor=a+(a>b);
+    editor.selection->focus=b+(a<=b);
     return true;
 }
 
@@ -208,7 +249,7 @@ bool Worksheet::tap(Editor& editor,int x,int y) const {
         if (editor.busy()) return false;
         if (line->kind==RowKind::submitted) return editor.recall_failed();
         if (line->selected(editor)) editor.press("Enter");
-        else editor.select_history(line->index,line->kind==RowKind::answer);
+        else editor.select_history(line->index,line->kind==RowKind::answer,line->math.literal);
     }
     return true;
 }

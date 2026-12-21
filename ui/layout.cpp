@@ -208,6 +208,7 @@ struct Typesetter {
             return boxes[part].w>width;
         });
         if (linear) {
+            view.literal=true;
             if (!output) {
                 place(id,0,0);
                 view.stops.clear();
@@ -344,6 +345,30 @@ struct Typesetter {
     }
 };
 }
+const std::bitset<Editor::limit>* Editor::history_highlights() {
+    if (!selection) return nullptr;
+    if (history_marks) return &*history_marks;
+    const auto& item=history[selection->index];
+    const std::string_view text=selection->answer ? item.answer : item.input;
+
+    // Only the active selection needs a map. Use unwrapped math so rotation
+    // cannot turn a selected delimiter back into an invisible character.
+    // Long answers are drawn as plain text and never need a per-character map.
+    if (text.size()>limit || text.find_first_of("(^")==text.npos) return nullptr;
+    Typesetter t{text,true,selection->answer ? nullptr : &item.fraction_bars,true};
+    const int root=t.parse(0,int(text.size()),32);
+    t.place(root,0,0);
+    std::vector<LogSpan> logs;
+    for (const auto& box:t.boxes) if (box.kind==logarithm)
+        logs.push_back({box.a,t.boxes[box.children[1]].b,box.b-1});
+    std::bitset<limit> visible;
+    for (const auto& m:t.view.marks)
+        if (m.highlightable()) visible.set(m.source);
+    history_logs=std::move(logs);
+    history_marks=visible;
+    return &*history_marks;
+}
+
 void include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end) {
     // The user selects visible glyphs. Complete only crossed template boundaries,

@@ -22,7 +22,10 @@ struct Worksheet {
     int scroll = 0;
     int scroll_limit = 0;
     static constexpr int margin=24;
-    int reveal_selection(const Editor& editor,int height,int previous_scroll) const;
+    int reveal_selection(Editor& editor,int height,int previous_scroll) const;
+    // Relative motion for the active selection endpoint. A retained sheet is
+    // displayed at 'shift'; compose() already includes its translation.
+    int history_focus_delta(const Editor& editor,int height,int shift=0) const;
     const SheetLine* row_at(int x,int y) const;
     bool tap(Editor& editor, int x, int y) const;
 };
