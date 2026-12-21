@@ -882,6 +882,86 @@ void recall_integrity_checks() {
     }
 }
 
+void endpoint_checks() {
+    const Workspace v{720,1280,false}, wide{1280,720,true};
+    Editor ed;
+    Keyboard keys;
+    Toolbar menu;
+    InputRouter route{ed,keys,menu,true};
+    const auto button=v.select_button();
+    auto tap=[&](Bounds b) { return route.touch_down(v,b.x+b.w/2,b.y+b.h/2); };
+    auto trim=[&](int i) { return tap(v.selection_key(i)); };
+    auto range=[&](int a,int b) { return ed.selection && ed.selection->begin()==a && ed.selection->end()==b; };
+    check(button.x+button.w==v.approximate_button().x && v.header_hit(button.x,2).empty() &&
+          v.header_hit(button.x-1,2)=="Scratchpad" && !wide.select_button().w &&
+          !wide.selection_key(0).w && tap(button).update==InputUpdate::none,
+          "Select occupies only the unused portrait header area with a history selection");
+    ed.history.emplace_back("sqrt(9)+1","4");
+    type(ed,"1/");
+    const auto sheet=compose(ed,v.width,v.paper_height());
+    const auto& l=row(sheet,RowKind::expression);
+    auto select=[&] { return route.tap(sheet,l.x+30,l.axis); };
+    check(select()==InputUpdate::repaint && range(0,9) &&
+          route.selection_tools(v)==SelectionTools::available && tap(button).wait_release &&
+          route.selection_tools(v)==SelectionTools::open &&
+          route.selection_tools(wide)==SelectionTools::hidden,"open precision controls without moving the row");
+    for (int i=0;i<Workspace::selection_keys;i++) {
+        auto b=v.selection_key(i);
+        check(b.w==144 && b.h==72 && b.y==v.tabs_top() && b.x==i*144,
+              "large endpoint targets share the tab strip");
+    }
+    trim(0); trim(4);
+    check(range(0,9) && !ed.error,"bounds cannot extend beyond the full row");
+    trim(3); trim(3); trim(1); trim(1); trim(3);
+    check(range(5,6) && ed.input=="1/" && ed.cursor==2,"edges stop at a single digit");
+    trim(0); trim(4);
+    check(range(0,8),"expand either boundary, skipping hidden radical delimiters");
+    trim(2);
+    check(range(0,9) && keys.page()==Keyboard::Page::numbers,"All restores both edges without changing keyboard page");
+    trim(3); trim(3); trim(1);
+    check(tap(button).wait_release && route.selection_tools(v)==SelectionTools::available &&
+          range(5,6) && ed.input=="1/","Close keeps the selected subexpression");
+    tap(button);
+    check(select()==InputUpdate::relayout && ed.input=="1/9" && !ed.selection && ed.history.size()==1,
+          "tap selected row to insert the single digit once");
+    tap(v.tab(3));
+    check(ed.input=="1/" && ed.cursor==2 && ed.history.size()==1,"Undo restores the draft after precision insertion");
+    select(); tap(button); trim(3);
+    check(route.cancel_selection()==InputUpdate::repaint && route.selection_tools(v)==SelectionTools::hidden &&
+          ed.input=="1/","scroll cancels precision selection without editing");
+    select(); tap(button);
+    check(tap(v.status_button()).update==InputUpdate::read_status &&
+          route.selection_tools(v)==SelectionTools::hidden && trim(3).wait_release &&
+          !menu.open() && range(0,9),"a panel dismisses without sending an endpoint press through it");
+    check(l.select_range(ed,l.x-12,l.axis,l.x+25,l.axis) && range(0,6),
+          "a drag from left padding keeps the leading radical");
+    check(l.select_range(ed,l.x+24,l.axis,l.x-12,l.axis) && range(0,6),
+          "reverse drag into the leading padding also keeps the radical");
+    check(l.select_range(ed,l.x+19,l.axis,l.x+31,l.axis) && range(5,6),
+          "the enlarged left target never takes a digit");
+    ed.move_history_edge(Editor::Edge::end,0);
+    ed.move_history_edge(Editor::Edge::start,-2);
+    check(range(5,6),"invalid boundary moves have no effect");
+    route.cancel_selection();
+    ed.move_history_edge(Editor::Edge::end,-1);
+    check(!ed.selection,"endpoint input cannot create a new selection");
+    ed.history.emplace_back("1","sqrt(9)+1");
+    ed.select_history(1,true);
+    tap(button); trim(3); trim(3);
+    check(range(0,6) && ed.selection->answer && route.dispatch("Enter",false)==InputUpdate::relayout &&
+          ed.input=="1/(sqrt(9))" && ed.history.size()==2,"adjust a history answer before inserting into an existing draft");
+
+    openpicalc::DisplayPages ring;
+    openpicalc::BusyKeys active{};
+    active.selection_strip=true;
+    ring.submit(1,100,active);
+    check(ring.strip_changing(101,true) && !ring.strip_changing(102,true),
+          "the first touch cannot activate an old tab during an endpoint transition");
+    ring.submit(2,103,{});
+    check(ring.strip_changing(104,false) && !ring.strip_changing(105,false),
+          "a retiring endpoint button cannot activate Undo");
+}
+
 void radical_selection_checks() {
     for (const auto& display:{Workspace{720,1280,false},Workspace{1280,720,true}}) {
         const auto issue=openpicalc::diagnostics::check_radical_recall(display.width,display.paper_height());
@@ -1685,6 +1765,7 @@ int main() {
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
     check(!product_issue,product_issue ? product_issue : "recalled dot and new cross evaluate and recall as dots");
     fraction_selection_checks();
+    endpoint_checks();
     radical_selection_checks();
     history_selection_checks();
     recall_integrity_checks();

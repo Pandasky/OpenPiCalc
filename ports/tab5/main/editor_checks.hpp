@@ -334,8 +334,50 @@ inline const char* prepare_recall_history(ui::Editor& editor) {
     return nullptr;
 }
 
+// Select by large touch targets alone. No drag or physical keyboard is required.
+inline const char* check_touch_endpoints() {
+    using namespace ui;
+    const Workspace portrait{720,1280,false};
+    for (bool root:{true,false}) {
+        Editor ed;
+        Keyboard keys;
+        Toolbar bar;
+        InputRouter route{ed,keys,bar};
+        auto tap=[&](Bounds b) {
+            return route.touch_down(portrait,b.x+b.w/2,b.y+b.h/2).update;
+        };
+        auto key=[&](int r,int c) { return tap(portrait.key(r,c,5)); };
+        key(0,2); key(2,2); key(0,4); key(5,3); key(4,0); key(5,4);
+        if (ed.result!="4" || ed.history.size()!=1) return "touch setup";
+        const auto sheet=compose(ed,portrait.width,portrait.paper_height());
+        const auto row=std::find_if(sheet.lines.begin(),sheet.lines.end(),
+                                    [](const SheetLine& l){return l.kind==RowKind::expression;});
+        if (row==sheet.lines.end() ||
+            route.tap(sheet,row->x+row->math.width/2,row->axis)!=InputUpdate::repaint ||
+            tap(portrait.select_button())!=InputUpdate::repaint ||
+            route.selection_tools(portrait)!=SelectionTools::open) return "open Select";
+        for (int end:{8,6}) {
+            if (tap(portrait.selection_key(3))!=InputUpdate::repaint || !ed.selection ||
+                ed.selection->begin()!=0 || ed.selection->end()!=end)
+                return "move End left";
+        }
+        if (!root) tap(portrait.selection_key(1));
+        if (!ed.selection || ed.selection->begin()!=(root ? 0 : 5) || ed.selection->end()!=6 ||
+            !ed.input.empty() || ed.can_undo()) return "move Start right";
+        key(5,4);
+        if (ed.error || ed.selection || ed.input!=(root ? "sqrt(9)" : "9") ||
+            ed.cursor!=int(ed.input.size()) || ed.history.size()!=1 ||
+            route.selection_tools(portrait)!=SelectionTools::hidden) return "insert adjusted range";
+        key(5,4);
+        if (ed.error || ed.result!=(root ? "3" : "9") || ed.history.size()!=2)
+            return "evaluate adjusted range";
+    }
+    return nullptr;
+}
+
 inline const char* check_radical_recall(int width,int height) {
     using namespace ui;
+    if (auto issue=check_touch_endpoints()) return issue;
     for (bool whole:{true,false}) {
         Editor ed;
         for (auto key:{"sqrt","9","Next","+","1","Enter"}) ed.press(key);

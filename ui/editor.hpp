@@ -59,6 +59,9 @@ struct Editor {
     std::optional<DraftSelection> draft_selection;
     bool select_draft(int anchor,int focus,const Layout& layout);
     void select_history(size_t index, bool answer);
+    enum class Edge { start, end };
+    // Move one endpoint by a visible symbol (-1 or +1), keeping at least one selected.
+    void move_history_edge(Edge edge,int step);
     // Null for plain selections where every offset is visible.
     const std::bitset<limit>* history_highlights();
     bool latest_large = false;
@@ -118,7 +121,7 @@ private:
     void restore_edit(bool redo);
     void invalidate_last_answer() noexcept;
     std::optional<std::bitset<limit>> history_marks;
-    void adjust_history_selection(bool left);
+    void adjust_history_selection(bool left,std::optional<Edge> edge={});
     bool history_key(const std::string& key);
     void insert_selection(const HistorySelection& selected);
     void insert_text(const std::string& text,int back,const std::vector<int>& bars,size_t history_prefix=0);

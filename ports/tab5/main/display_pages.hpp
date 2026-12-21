@@ -10,6 +10,7 @@ namespace openpicalc {
 struct BusyKeys {
     ui::Bounds enter{}, approx{}, stale_paper{};
     bool angle_locked=false;
+    bool selection_strip=false;
     bool contains(int x,int y) const {
         return enter.contains(x,y) || approx.contains(x,y) || stale_paper.contains(x,y);
     }
@@ -105,6 +106,12 @@ public:
     bool blocks_touch(uint32_t epoch,int x,int y) const {
         for (int page=0;page<3;++page)
             if (in_use(page,epoch) && disabled[page].contains(x,y)) return true;
+        return false;
+    }
+    // An outgoing endpoint button must never turn into an Undo or a page switch.
+    bool strip_changing(uint32_t epoch,bool open) const {
+        for (int i=0;i<3;++i)
+            if (in_use(i,epoch) && disabled[i].selection_strip!=open) return true;
         return false;
     }
     // The same key can confirm a unit change, close a panel or navigate

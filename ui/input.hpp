@@ -8,6 +8,8 @@ namespace openpicalc::ui {
 // Entering the status panel also needs a fresh platform reading before repaint.
 enum class InputUpdate { none, repaint, relayout, read_status, submit_exact, submit_approx };
 
+enum class SelectionTools { hidden, available, open };
+
 struct TouchResponse {
     InputUpdate update;
     bool wait_release; // Consume this contact through release, including a dismissed overlay.
@@ -19,6 +21,8 @@ struct InputRouter {
     Keyboard& keys;
     Toolbar& toolbar;
     bool defer_submission=false;
+    bool adjusting=false;
+    SelectionTools selection_tools(const Workspace& view) const;
 
     InputUpdate dispatch(std::string_view action,bool physical,bool layout_unavailable=false);
     TouchResponse touch_down(const Workspace& view,int x,int y,bool layout_unavailable=false);

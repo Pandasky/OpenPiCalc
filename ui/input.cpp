@@ -47,7 +47,27 @@ InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool lay
     return repaint_panel ? InputUpdate::repaint : InputUpdate::none;
 }
 
+SelectionTools InputRouter::selection_tools(const Workspace& view) const {
+    if (view.physical || toolbar.open() || !editor.selection || editor.busy())
+        return SelectionTools::hidden;
+    return adjusting ? SelectionTools::open : SelectionTools::available;
+}
+
 TouchResponse InputRouter::touch_down(const Workspace& view,int x,int y,bool layout_unavailable) {
+    const auto tools=layout_unavailable ? SelectionTools::hidden : selection_tools(view);
+    if (tools!=SelectionTools::hidden && view.select_button().contains(x,y)) {
+        adjusting=!adjusting;
+        return {InputUpdate::repaint,true};
+    }
+    if (tools==SelectionTools::open) {
+        // The selection strip temporarily covers the tabs, never the worksheet.
+        for (int i=0;i<Workspace::selection_keys;++i) if (view.selection_key(i).contains(x,y)) {
+            const auto key=Workspace::selection_strip[i];
+            if (key.step) editor.move_history_edge(key.edge,key.step);
+            else editor.select_history(editor.selection->index,editor.selection->answer);
+            return {InputUpdate::repaint,true};
+        }
+    }
     if (toolbar.open() || y<view.bar())
         return {dispatch(toolbar.hit(view,x,y),view.physical,layout_unavailable),true};
     if (view.paper().contains(x,y)) {
@@ -60,12 +80,14 @@ TouchResponse InputRouter::touch_down(const Workspace& view,int x,int y,bool lay
 
 InputUpdate InputRouter::tap(const Worksheet& sheet,int x,int y) {
     if (toolbar.open() || !sheet.tap(editor,x,y)) return InputUpdate::none;
+    adjusting=false;
     // A selected row must stay under the finger for the confirmation tap.
     return editor.selection ? InputUpdate::repaint : InputUpdate::relayout;
 }
 
 InputUpdate InputRouter::cancel_selection() {
     if (!editor.selection && !editor.draft_selection) return InputUpdate::none;
+    adjusting=false;
     editor.press("Escape");
     return InputUpdate::repaint;
 }

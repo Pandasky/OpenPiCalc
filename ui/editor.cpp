@@ -390,10 +390,19 @@ const std::bitset<Editor::limit>* Editor::history_highlights() {
     return &*history_marks;
 }
 
-void Editor::adjust_history_selection(bool left) {
+void Editor::move_history_edge(Edge edge,int step) {
+    if ((step!=-1 && step!=1) || (edge!=Edge::start && edge!=Edge::end)) return;
+    adjust_history_selection(step<0,edge);
+}
+
+void Editor::adjust_history_selection(bool left,std::optional<Edge> edge) {
+    if (!selection || busy() || selection->index>=history.size()) return;
     auto& range=*selection;
     const auto& item=history[range.index];
     const int length=int((range.answer ? item.answer : item.input).size());
+    if (range.begin()<0 || range.begin()>=range.end() || range.end()>length) return;
+    if ((edge==Edge::start && left && range.begin()==0) ||
+        (edge==Edge::end && !left && range.end()==length)) return;
     const auto* visible=history_highlights();
     auto seek=[&](int pos,int step) {
         while (visible && pos>=0 && pos<length && !(*visible)[pos]) pos+=step;
@@ -406,7 +415,8 @@ void Editor::adjust_history_selection(bool left) {
     if (first>last) return;
     const int start=seek(0,1), finish=seek(length-1,-1);
     const bool whole=first==start && last==finish;
-    const bool move_end=whole ? left : range.anchor<range.focus;
+    // Shift+arrows move the active endpoint. Direct controls choose either endpoint.
+    const bool move_end=edge ? *edge==Edge::end : (whole ? left : range.anchor<range.focus);
     const int step=left ? -1 : 1;
     if (move_end) last=seek(last+step,step);
     else first=seek(first+step,step);

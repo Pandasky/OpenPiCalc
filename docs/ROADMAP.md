@@ -55,7 +55,9 @@ Giac 成功后，工作表未能写入历史时显示 `Done, not saved`。草稿
 
 ### 历史根式拖选
 
-[根号选取检查](../tests/m2.cpp)覆盖正反向拖动、单独取数、只选根号、选取未完成的根式、嵌套、分式、换行与撤销。主机和 Tab5 共用 [check_radical_recall](../ports/tab5/main/editor_checks.hpp)，用 `√9+1` 检查从左钩开始和从数字开始分别得到 `3` 和 `9`。串口 `:editcheck` 输出 `RADICAL RECALL PASS` 表示模拟选区与求值通过。[Tab5 固件 08e58ed 已通过板端自动检查](../tests/session_stability.md#tab5-历史根式自动检查-08e58ed)，实际手指拖动另行验收。
+[根号选取检查](../tests/m2.cpp)覆盖正反向拖动、单独取数、只选根号、选取未完成的根式、嵌套、分式、换行与撤销。主机和 Tab5 共用 [check_radical_recall](../ports/tab5/main/editor_checks.hpp)，用 `√9+1` 检查从左钩开始和从数字开始分别得到 `3` 和 `9`。串口 `:editcheck` 输出 `RADICAL RECALL PASS` 表示模拟选区与求值通过。[Tab5 固件 08e58ed 的自动检查](../tests/session_stability.md#tab5-历史根式自动检查-08e58ed)通过，用户实测能选中整条原式，手指难以准确拖取根式或单个数字，两项均未通过。
+
+新增 [Select 端点微调](../README.md#触屏精确选取)，保留点选和横拖。主机与板端共用 check_touch_endpoints，用触屏按钮坐标调回根式和数字。实际点按另行验收。
 
 ### 待讨论的编辑操作
 

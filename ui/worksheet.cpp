@@ -159,10 +159,15 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
         int offset=-1, best=std::numeric_limits<int>::max();
         for (const auto& mark:math.marks) {
             if (row && (mark.y<row->top || mark.y>=row->bottom)) continue;
-            // Select the radical only within its hook. Its long horizontal bar
-            // must not compete with the digits or fractions underneath.
-            if (!draft && mark.hook_left && mark.hook_bounds().contains(px-x,py-axis))
-                return mark.source;
+            // The long radical bar must not compete with the digits or fractions below.
+            if (!draft && mark.hook_left) {
+                const auto hook=mark.hook_bounds();
+                // The left padding of a leading radical belongs to that symbol.
+                // Keep the exact right edge so a digit can still be selected alone.
+                int local_x=px-x;
+                if (hook.x==0 && local_x>=-padding && local_x<0) local_x=0;
+                if (hook.contains(local_x,py-axis)) return mark.source;
+            }
             if (mark.kind!=Mark::letter && mark.kind!=Mark::dot && mark.kind!=Mark::times) continue;
             if (visible && !(*visible)[mark.source]) continue;
             // A drag starting in the blank margin must not select the last digit.

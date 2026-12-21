@@ -76,6 +76,7 @@ bool IRAM_ATTR refresh_done(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_
 uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
+    SelectionTools tools=SelectionTools::hidden;
     bool initialized=false, enter_dimmed=false, angle_locked=false;
     bool undo_available=false, redo_available=false, approx_available=false;
     uint8_t modifiers=0;
@@ -348,9 +349,30 @@ void draw_key(int row,int col,bool dim_enter) {
     const uint32_t color=enter ? (dim_enter ? disabled_ink : bg) : ink;
     label(screen,key,x+(kw-int(std::strlen(key))*6*size)/2,y+(kh-8*size)/2,size,color);
 }
-void draw_tabs() {
+void draw_tabs(bool adjusting) {
     const auto layout=view();
     screen.fillRect(0,layout.tabs_top(),layout.width,layout.keys_top()-layout.tabs_top(),bg);
+    if (adjusting) {
+        for (int i=0;i<Workspace::selection_keys;++i) {
+            const auto b=layout.selection_key(i);
+            const int cx=b.x+b.w/2, cy=b.y+b.h/2;
+            const auto key=Workspace::selection_strip[i];
+            screen.fillRoundRect(b.x+3,b.y+3,b.w-6,b.h-6,8,key.step ? 0x22534fu : 0x344f60u);
+            if (!key.step) {
+                label(screen,"All",cx-27,cy-12,3,ink);
+                continue;
+            }
+            const bool start=key.edge==Editor::Edge::start;
+            const int dir=key.step, arrow=cx+dir*42, text=cx-dir*18;
+            label(screen,start ? "Start" : "End",text-(start ? 30 : 18),cy-8,2,ink);
+            for (int dy=-1;dy<=1;++dy) {
+                screen.drawFastHLine(arrow-13,cy+dy,27,accent);
+                for (int h:{-8,8})
+                    screen.drawLine(arrow+dir*13,cy+dy,arrow+dir*5,cy+h+dy,accent);
+            }
+        }
+        return;
+    }
     for (int i=0;i<Keyboard::tab_count;++i) {
         const auto b=layout.tab(i);
         const bool active=int(keys.page())==i;
@@ -378,7 +400,7 @@ void draw_tabs() {
 const char* unit_name(Session::Angle angle) {
     return angle==Session::Angle::radians ? "RAD" : angle==Session::Angle::degrees ? "DEG" : "GRD";
 }
-void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked) {
+void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked,SelectionTools tools) {
     int h=view().bar(), cy=h/2, w=screen.width();
     screen.fillRect(0,0,w,h,0x243b48u);
     screen.fillRect(0,0,72,h,0x12232du);
@@ -393,6 +415,12 @@ void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked) {
     for (int i=0;i<4;++i) if (dock.modifiers & (1u<<i)) {
         label(screen,names[i],x,cy-8,2,accent);
         x+=int(std::strlen(names[i]))*12+12;
+    }
+    if (tools!=SelectionTools::hidden) {
+        const auto b=view().select_button();
+        const bool active=tools==SelectionTools::open;
+        screen.fillRoundRect(b.x+3,b.y+5,b.w-6,b.h-10,8,active ? accent : 0x22534fu);
+        label(screen,active ? "Close" : "Select",b.x+b.w/2-(active ? 30 : 36),cy-8,2,active ? bg : accent);
     }
     const auto button=view().approximate_button();
     screen.fillRoundRect(button.x+3,button.y+5,button.w-6,button.h-10,8,
@@ -455,7 +483,9 @@ bool present(const Session::Angle* snapshot=nullptr) {
     int index=page_ring.writable(epoch(),preferred);
     if (index<0) return false;
     auto& page=pages[index];
-    const auto blocked=progress ? progress->disabled(view(),keys) : openpicalc::BusyKeys{};
+    auto blocked=progress ? progress->disabled(view(),keys) : openpicalc::BusyKeys{};
+    const auto tools=recovery.missing() ? SelectionTools::hidden : router.selection_tools(view());
+    blocked.selection_strip=tools==SelectionTools::open;
     bool in_view=caret_in_view;
     if (dirty || !page.current || page.caret_on!=show_caret) {
         page.current=false;
@@ -467,16 +497,17 @@ bool present(const Session::Angle* snapshot=nullptr) {
         const auto unit=snapshot ? *snapshot : display_angle();
         const bool enabled=!toolbar.open() && !recovery.missing() && editor.can_approximate();
         if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
-            page.approx_available!=enabled || page.angle_locked!=blocked.angle_locked)
-            draw_bar(unit,enabled,blocked.angle_locked);
+            page.approx_available!=enabled || page.angle_locked!=blocked.angle_locked || page.tools!=tools)
+            draw_bar(unit,enabled,blocked.angle_locked,tools);
         page.angle_locked=blocked.angle_locked;
         page.approx_available=enabled;
         page.angle=unit;
         page.modifiers=dock.modifiers;
         if (!dock.attached) {
             bool refresh=!page.initialized || page.keys!=keys.page();
-            if (refresh || page.undo_available!=editor.can_undo() || page.redo_available!=editor.can_redo())
-                draw_tabs();
+            if (refresh || (page.tools==SelectionTools::open)!=blocked.selection_strip ||
+                page.undo_available!=editor.can_undo() || page.redo_available!=editor.can_redo())
+                draw_tabs(blocked.selection_strip);
             const bool dim_enter=progress && progress->dim_enter();
             if (refresh)
                 screen.fillRect(0,view().keys_top(),screen.width(),screen.height()-view().keys_top(),bg);
@@ -522,6 +553,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
     caret_in_view=in_view;
     page.initialized=true;
     page.keys=keys.page();
+    page.tools=tools;
     page.undo_available=editor.can_undo();
     page.redo_available=editor.can_redo();
     last_render_us=esp_timer_get_time()-start;
@@ -637,7 +669,9 @@ void handle_press(int x,int y,bool simulate,uint32_t sampled_frame,int64_t sampl
     if (digits.recording() && !measure && (!submit || digits.pending())) digits.invalidate();
     if (!simulate && !recovery.missing() &&
         (page_ring.blocks_command(sampled_frame,toolbar,key) ||
-         (!toolbar.open() && page_ring.blocks_touch(sampled_frame,x,y)))) {
+         (!toolbar.open() && page_ring.blocks_touch(sampled_frame,x,y)) ||
+         (y>=view().tabs_top() && y<view().keys_top() &&
+          page_ring.strip_changing(sampled_frame,router.selection_tools(view())==SelectionTools::open)))) {
         // Consume the entire contact, even if a ready frame arrives mid-press.
         wait_release=true;
         return;
@@ -696,6 +730,7 @@ static void poll_keyboard() {
     screen.clearClipRect();
     for (auto& page:pages) page=PageState{};
     toolbar={};
+    router.adjusting=false;
     dirty=true;
     wait_release=true;
     held=false;

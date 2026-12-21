@@ -11,6 +11,22 @@ struct Workspace {
     int tabs_top() const { return keys_top()-(physical ? 0 : 72); }
     int paper_height() const { return tabs_top()-bar(); }
     Bounds paper() const { return {0,bar(),width,paper_height()}; }
+    Bounds select_button() const {
+        if (physical) return {};
+        return {315,0,approximate_button().x-315,bar()};
+    }
+    // Zero restores the full item. Rendering and hit testing share this order.
+    struct SelectionKey { Editor::Edge edge; int step; };
+    static constexpr SelectionKey selection_strip[]={
+        {Editor::Edge::start,-1}, {Editor::Edge::start,1}, {Editor::Edge::start,0},
+        {Editor::Edge::end,-1}, {Editor::Edge::end,1}
+    };
+    static constexpr int selection_keys=sizeof(selection_strip)/sizeof(SelectionKey);
+    Bounds selection_key(int index) const {
+        if (physical || index<0 || index>=selection_keys) return {};
+        const int left=index*width/selection_keys;
+        return {left,tabs_top(),(index+1)*width/selection_keys-left,keys_top()-tabs_top()};
+    }
     Bounds approximate_button() const { return {width-300,0,108,bar()}; }
     Bounds status_button() const { return {width-82,0,82,bar()}; }
     Bounds angle_button() const { return {status_button().x-100,0,100,bar()}; }
