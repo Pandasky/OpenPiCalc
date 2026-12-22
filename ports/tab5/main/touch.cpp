@@ -3,6 +3,7 @@
 #include "editor.hpp"
 #include "input.hpp"
 #include "display_pages.hpp"
+#include "landscape_background.hpp"
 #include "response_probe.hpp"
 #include "touch_sampler.hpp"
 #include "digit_delivery.hpp"
@@ -221,12 +222,30 @@ void highlight_history(const SheetLine& line,int axis) {
     highlight_marks(line,axis,range.begin(),range.end());
 }
 
-bool paint_worksheet(PageState& page,bool show_caret) {
+using openpicalc::tab5::LandscapeBackground;
+constexpr uint32_t divider=0x31454du;
+unsigned native_backgrounds=0;
+
+bool paint_background(void* writable,int shift) {
+    if (!retained || !dock.attached || recovery.missing() || editor.error) return false;
+    const auto& cfg=dpi->config();
+    if (screen.getRotation()!=3 || cfg.offset_rotation!=0 ||
+        cfg.panel_width!=LandscapeBackground::stride || cfg.panel_height!=LandscapeBackground::rows ||
+        screen.getColorDepth()!=lgfx::color_depth_t::rgb565_nonswapped) return false;
+    static LandscapeBackground background;
+    auto* colors=screen.getColorConverter();
+    return background.paint(static_cast<uint16_t*>(writable),view(),sheet,shift,
+                            colors->convert(bg),colors->convert(divider));
+}
+
+bool paint_worksheet(PageState& page,bool show_caret,void* writable) {
     bool in_view=false;
     const int w=screen.width(), h=view().paper_height(), top=view().bar();
     const int shift=top+(retained ? scroll : 0);
     screen.setClipRect(0,top,w,h);
-    if (!page.initialized) screen.fillRect(0,top,w,h,bg);
+    const bool native=paint_background(writable,shift);
+    if (native) ++native_backgrounds;
+    else if (!page.initialized) screen.fillRect(0,top,w,h,bg);
     else for (const auto& r:page.ink_bounds) screen.fillRect(r.x,r.y,r.w,r.h,bg);
     page.ink_bounds.clear();
     if (recovery.missing()) {
@@ -246,8 +265,10 @@ bool paint_worksheet(PageState& page,bool show_caret) {
         if (line.kind==RowKind::answer) {
             color=latest ? accent : 0xa3cfc6u;
             int y=line.bottom+shift+2;
-            page.ink_bounds.push_back({18,y,w-36,1});
-            screen.drawFastHLine(18,y,w-36,0x31454du);
+            constexpr int inset=LandscapeBackground::inset;
+            // A later ordinary repaint of this same page must erase these too.
+            page.ink_bounds.push_back({inset,y,w-2*inset,1});
+            if (!native) screen.drawFastHLine(inset,y,w-2*inset,divider);
         }
         if (line.kind==RowKind::message) color=0xffaa88u;
         if (line.kind==RowKind::progress) color=editor.busy() ? accent : 0xffaa88u;
@@ -488,7 +509,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
         page.current=false;
         page.ink_bounds.reserve(sheet.lines.size()*2);
         dpi->setDrawBuffer(buffers[index]);
-        in_view=paint_worksheet(page,show_caret);
+        in_view=paint_worksheet(page,show_caret,buffers[index]);
         // Reading the live angle also enters Giac. The worker owns Session
         // exclusively from job launch until the completion signal.
         const auto unit=snapshot ? *snapshot : display_angle();
@@ -937,6 +958,7 @@ void touch_scroll_test(bool ready) {
     retained=true;
     int count=0;
     int64_t sum=0, peak=0, started=0;
+    unsigned baseline=0;
     const int64_t deadline=esp_timer_get_time()+5000000;
     try {
         while (count<51 && esp_timer_get_time()<deadline) {
@@ -944,7 +966,10 @@ void touch_scroll_test(bool ready) {
             dirty=true;
             if (present()) {
                 ++count;
-                if (count==3) started=esp_timer_get_time();
+                if (count==3) {
+                    baseline=native_backgrounds;
+                    started=esp_timer_get_time();
+                }
                 if (count>3) { sum+=last_render_us; peak=std::max(peak,last_render_us); }
             }
             if (count<51) vTaskDelay(1);
@@ -964,9 +989,9 @@ void touch_scroll_test(bool ready) {
     const bool layout_external=esp_ptr_external_ram(trial.lines.data()) &&
         esp_ptr_external_ram(trial.lines.back().math.marks.data());
     printf("SCROLL frames=48 elapsed_us=%lld mean_render_us=%lld max_render_us=%lld "
-           "history=%u rows_psram=%u layout_psram=%d layout_us=%lld\n",
+           "history=%u rows_psram=%u layout_psram=%d layout_us=%lld native_frames=%u\n",
            (long long)elapsed,(long long)(sum/48),(long long)peak,
-           unsigned(fixture.history.size()),unsigned(rows_external),int(layout_external),(long long)layout_us);
+           unsigned(fixture.history.size()),unsigned(rows_external),int(layout_external),(long long)layout_us,native_backgrounds-baseline);
 }
 
 namespace {

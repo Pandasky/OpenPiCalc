@@ -1748,6 +1748,7 @@ void catalog_checks() {
 #include "history_undo.hpp"
 #include "log_selection.hpp"
 #include "selection_scroll.hpp"
+#include "landscape_background.hpp"
 #include "response_probe.hpp"
 #include "short_taps.hpp"
 #include "submission.hpp"
@@ -1770,6 +1771,7 @@ int main() {
     endpoint_checks();
     log_selection_checks();
     selection_scroll_checks();
+    landscape_background_checks();
     const auto edge_issue=openpicalc::diagnostics::check_selection_edges();
     check(!edge_issue,edge_issue ? edge_issue : "shared log selection and long answer diagnostics");
     radical_selection_checks();
