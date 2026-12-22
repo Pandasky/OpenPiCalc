@@ -110,7 +110,7 @@ Session::Angle display_angle() {
     return calculation.busy() ? saved_angle : Session::current().angle();
 }
 bool held=false, wait_release=false;
-unsigned taps=0;
+unsigned taps=0, draft_guards=0;
 openpicalc::tab5::TouchSampler sampler;
 openpicalc::diagnostics::DigitTiming digits;
 bool capturing=false, capture_ok=false;
@@ -610,12 +610,16 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
-    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 render_us=%lld caret=%s paints=%u calc_busy=%d status_panel=%s status_busy_count=%u keyboard=%s angle=%s digit_timing=1 delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
+    printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 "
+           "cursor=%d draft_anchor=%d dock_pending=%d draft_guards=%u render_us=%lld caret=%s paints=%u "
+           "calc_busy=%d status_panel=%s status_busy_count=%u keyboard=%s angle=%s digit_timing=1 delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
            editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,
-           static_cast<long long>(last_render_us),caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
+           editor.cursor,editor.draft_selection ? editor.draft_selection->anchor : -1,
+           int(dock.disconnect_pending()),draft_guards,static_cast<long long>(last_render_us),
+           caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
            int(calculation.busy()),status_panel.state(),status_panel.busy_visits(),
            dock.attached ? "A164" : "touch",unit_name(display_angle()));
 }
@@ -835,8 +839,13 @@ static void poll_input() {
         }
         return;
     }
-    // Consume a contact that began over the old layout through release.
-    if (recovery.pending() || (down && page_ring.orientation_changing(sampled_frame,dock.attached)))
+    // A grip can look like a tap or a drag before the third failed dock
+    // poll changes the layout. Guard the release of an existing press too.
+    const bool protect_selection=dock.disconnect_pending() && editor.draft_selection &&
+        !toolbar.open() && (held || down) && view().paper().contains(held ? press_x : x,held ? press_y : y);
+    if (protect_selection && !wait_release) ++draft_guards;
+    if (protect_selection || recovery.pending() ||
+        (down && page_ring.orientation_changing(sampled_frame,dock.attached)))
         wait_release=true;
     if (wait_release) {
         if (!down) { wait_release=false; held=false; }

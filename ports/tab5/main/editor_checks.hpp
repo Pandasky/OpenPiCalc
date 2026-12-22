@@ -134,8 +134,11 @@ inline const char* check_input_modes() {
     if (!selected34()) return "A164 draft selection";
     // Switch to touch for the replacement, then redo it on the keyboard.
     bus.wired=false;
-    tick(now+=250000); tick(now+=80000); tick(now+=80000);
-    if (device.attached || !selected34() || ed.cursor!=3) return "unplug selection";
+    tick(now+=250000);
+    if (!device.disconnect_pending() || !selected34()) return "pending unplug";
+    tick(now+=80000); tick(now+=80000);
+    if (device.attached || device.disconnect_pending() || !selected34() || ed.cursor!=3)
+        return "unplug selection";
     auto tap=[&](Bounds b) { route.touch_down(portrait,b.x+b.w/2,b.y+b.h/2); };
     tap(portrait.key(2,2,keys.columns())); // 9
     if (ed.input!="12+9" || ed.cursor!=4 || ed.draft_selection) return "unplug replace";

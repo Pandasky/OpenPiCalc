@@ -12,6 +12,8 @@ struct A164 {
     static constexpr uint8_t count_reg=0x02, event_reg=0x20;
     bool attached=false;
     uint8_t modifiers=0;
+    // The display stays in landscape until the third failed poll.
+    bool disconnect_pending() const { return attached && misses!=0; }
     enum : uint8_t { sym=1, aa=2, ctrl=4, alt=8 };
 
     // The same timing and I/O decisions run in host tests with a fake bus.

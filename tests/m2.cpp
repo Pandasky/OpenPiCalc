@@ -1447,8 +1447,19 @@ void keyboard_handoff_checks() {
     send({0xb1,0xca,0x4a,0xca,0x4a,0x31}); // Aa + Left twice
     check(dock.attached && selected(wide),"keyboard handoff starts with 34 selected from the right");
     bus.addr=0;
-    poll(250000); poll(80000); poll(80000);
-    check(!dock.attached && selected(portrait),"portrait selection keeps its anchor and active end");
+    poll(250000);
+    check(dock.disconnect_pending() && dock.attached && selected(wide),
+          "first failed poll marks an uncertain dock without changing the draft");
+    bus.addr=0x6d;
+    poll(80000);
+    check(!dock.disconnect_pending() && dock.attached && selected(wide),
+          "a successful retry restores normal landscape input");
+    bus.addr=0;
+    poll(250000); poll(80000);
+    check(dock.disconnect_pending() && dock.attached,"guard both missed polls before unplug");
+    poll(80000);
+    check(!dock.attached && !dock.disconnect_pending() && selected(portrait),
+          "portrait selection keeps its anchor and active end");
     check(tap(portrait.key(2,2,keys.columns()))==InputUpdate::relayout && ed.input=="12+9" &&
           ed.cursor==4 && !ed.draft_selection,"after unplugging, touch 9 replaces only 34");
     check(tap(portrait.tab(3))==InputUpdate::relayout && selected(portrait) && ed.can_redo(),
