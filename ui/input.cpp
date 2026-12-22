@@ -101,6 +101,14 @@ InputUpdate InputRouter::tap(const Worksheet& sheet,int x,int y) {
     return editor.selection ? InputUpdate::repaint : InputUpdate::relayout;
 }
 
+InputUpdate InputRouter::drag_paper(const Workspace& view,const Worksheet& sheet,int x,int y,int scroll_delta) {
+    // A grip can drift across empty space before the keyboard disconnects.
+    // Keep the draft selection until the sheet moves or a row is targeted.
+    if (view.physical && editor.draft_selection && !scroll_delta && !sheet.row_at(x,y))
+        return InputUpdate::none;
+    return cancel_selection();
+}
+
 InputUpdate InputRouter::cancel_selection() {
     if (!editor.selection && !editor.draft_selection) return InputUpdate::none;
     adjusting=false;

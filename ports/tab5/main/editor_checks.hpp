@@ -132,6 +132,11 @@ inline const char* check_input_modes() {
                ed.draft_selection->begin()==3 && ed.draft_selection->end()==5;
     };
     if (!selected34()) return "A164 draft selection";
+    wide=compose(ed,landscape.width,landscape.paper_height());
+    const int blank_y=landscape.paper_height()-1;
+    if (wide.row_at(640,blank_y) ||
+        route.drag_paper(landscape,wide,640,blank_y,0)!=InputUpdate::none ||
+        !selected34() || ed.cursor!=3) return "A164 blank drag";
     // Switch to touch for the replacement, then redo it on the keyboard.
     bus.wired=false;
     tick(now+=250000);

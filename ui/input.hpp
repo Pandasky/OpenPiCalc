@@ -29,6 +29,8 @@ struct InputRouter {
     TouchResponse touch_down(const Workspace& view,int x,int y,bool layout_unavailable=false);
     // The platform distinguishes a tap from a drag and supplies sheet-local coordinates.
     InputUpdate tap(const Worksheet& sheet,int x,int y);
+    // A non-selection drag reports the press point and the actual scroll delta.
+    InputUpdate drag_paper(const Workspace& view,const Worksheet& sheet,int x,int y,int scroll_delta);
     InputUpdate cancel_selection();
 };
 }

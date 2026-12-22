@@ -874,13 +874,20 @@ static void poll_input() {
                 const bool draft=origin && origin->kind==RowKind::draft && !editor.selection;
                 drag=draft || (origin && origin->selected(editor)) ? Drag::selection : Drag::ignored;
             }
-            if (drag!=Drag::selection) apply_update(router.cancel_selection());
         }
         if (drag!=Drag::none && (x!=previous_x || y!=previous_y)) {
             if (drag==Drag::selection) {
                 if (auto origin=sheet.row_at(press_x,press_y-shift))
                     dirty |= origin->select_range(editor,press_x,press_y-shift,x,y-shift);
-            } else if (drag==Drag::vertical) slide(y-previous_y);
+            } else {
+                const int before=scroll;
+                if (drag==Drag::vertical) slide(y-previous_y);
+                if (editor.selection || editor.draft_selection) {
+                    // slide() may replace the visible rows with the full worksheet.
+                    const int origin_y=press_y-view().bar()-(retained ? scroll : 0);
+                    apply_update(router.drag_paper(view(),sheet,press_x,origin_y,scroll-before));
+                }
+            }
             previous_x=x;
             previous_y=y;
         }

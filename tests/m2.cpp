@@ -1440,12 +1440,42 @@ void keyboard_handoff_checks() {
                line.math.same_run(3,5) && line.top>=0 && line.bottom<=view.paper_height();
     };
 
+    // Check the cancellation paths separately from the complete handoff below.
+    {
+        Editor draft;
+        Keyboard keyboard;
+        Toolbar menu;
+        InputRouter input{draft,keyboard,menu};
+        type(draft,"12+34");
+        auto cancels=[&](Workspace view,bool on_row,int delta) {
+            const auto page=compose(draft,view.width,view.paper_height());
+            const auto& line=row(page,RowKind::draft);
+            const int y=on_row ? line.axis : view.paper_height()/2;
+            return draft.select_draft(5,3,line.math) &&
+                   input.drag_paper(view,page,view.width/2,y,delta)==InputUpdate::repaint &&
+                   !draft.draft_selection && draft.input=="12+34" && draft.cursor==3;
+        };
+        check(cancels(wide,false,1) && cancels(wide,false,-1),
+              "the first actual scroll in either direction cancels the draft selection");
+        check(cancels(wide,true,0),"dragging on the draft row still cancels selection");
+        check(cancels(portrait,false,0),
+              "the docked grip rule does not change portrait dragging");
+    }
+
     bus.addr=0x6d;
     poll(0); poll(80000);
     send({0x81,0x01,0x82,0x02,0x8c,0x0c}); // 12+
     send({0x83,0x03,0x84,0x04}); // 34
     send({0xb1,0xca,0x4a,0xca,0x4a,0x31}); // Aa + Left twice
     check(dock.attached && selected(wide),"keyboard handoff starts with 34 selected from the right");
+    {
+        const auto sheet=compose(ed,wide.width,wide.paper_height());
+        const int x=wide.width/2, y=wide.height/2-wide.bar();
+        check(!sheet.row_at(x,y) && route.drag_paper(wide,sheet,x,y,0)==InputUpdate::none &&
+              selected(wide),"drifting over empty paper keeps the docked draft selection");
+        check(route.drag_paper(wide,sheet,x,y,0)==InputUpdate::none && selected(wide),
+              "a second motion at a scroll limit leaves both selection ends intact");
+    }
     bus.addr=0;
     poll(250000);
     check(dock.disconnect_pending() && dock.attached && selected(wide),
