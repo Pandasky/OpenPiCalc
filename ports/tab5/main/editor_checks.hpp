@@ -132,6 +132,22 @@ inline const char* check_input_modes() {
                ed.draft_selection->begin()==3 && ed.draft_selection->end()==5;
     };
     if (!selected34()) return "A164 draft selection";
+    // Switch to touch for the replacement, then redo it on the keyboard.
+    bus.wired=false;
+    tick(now+=250000); tick(now+=80000); tick(now+=80000);
+    if (device.attached || !selected34() || ed.cursor!=3) return "unplug selection";
+    auto tap=[&](Bounds b) { route.touch_down(portrait,b.x+b.w/2,b.y+b.h/2); };
+    tap(portrait.key(2,2,keys.columns())); // 9
+    if (ed.input!="12+9" || ed.cursor!=4 || ed.draft_selection) return "unplug replace";
+    tap(portrait.tab(3)); // Undo
+    if (!selected34() || !ed.can_redo()) return "unplug undo";
+    bus.wired=true;
+    tick(now+=200000); tick(now+=80000);
+    if (!device.attached || !selected34() || ed.cursor!=3) return "reattach selection";
+    event(0xc0); press(0xa6); event(0x40); // Ctrl+Y
+    if (ed.input!="12+9" || ed.cursor!=4 || ed.draft_selection) return "reattach redo";
+    undo();
+    if (!selected34() || ed.cursor!=3 || ed.history.size()!=rows) return "reattach undo";
     press(0x8d); // Del
     if (ed.input!="12+" || ed.cursor!=3 || ed.draft_selection || ed.history.size()!=rows)
         return "A164 delete selection";
@@ -453,6 +469,18 @@ inline const char* check_selection_edges() {
     const int back=sheet.history_focus_delta(ed,height,shift);
     if (back>=0 || line->axis+line->math.rows.back().bottom+shift+back!=height)
         return "end scroll";
+
+    // The most recently adjusted digit must remain visible after reflow.
+    const Workspace wide{1280,720,true};
+    auto reflow=[&](Workspace geometry,int previous) {
+        const int h=geometry.paper_height();
+        const auto paper=vertical_sheet(ed,geometry.width,h);
+        const int offset=paper.reveal_selection(ed,h,previous);
+        return paper.history_focus_delta(ed,h,offset)==0 ? offset : -1;
+    };
+    const int across=reflow(wide,shift+back);
+    if (across<0 || reflow(view,across)<0 || ed.history_focus_source()!=450)
+        return "selected digit after rotation";
     return nullptr;
 }
 

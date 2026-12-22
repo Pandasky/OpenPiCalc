@@ -10,6 +10,7 @@
 #include "../ports/tab5/main/memory_workload.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 
 using namespace openpicalc::ui;
@@ -1388,6 +1389,105 @@ void input_routing_checks() {
     }
 }
 
+struct A164Queue {
+    uint8_t addr=0x6c, version=1, mode=1;
+    int writes=0;
+    std::vector<uint8_t> events;
+    bool read(uint8_t reg,uint8_t& value) {
+        switch (reg) {
+        case 0xff: value=addr; break;
+        case 0xfe: value=version; break;
+        case 0x10: value=mode; break;
+        case 2: value=uint8_t(events.size()); break;
+        case 0x20:
+            if (events.empty()) return false;
+            value=events.front();
+            events.erase(events.begin());
+            break;
+        default: return false;
+        }
+        return true;
+    }
+    bool normal() { ++writes; mode=0; return true; }
+};
+
+void keyboard_handoff_checks() {
+    const Workspace portrait{720,1280,false}, wide{1280,720,true};
+    Editor ed;
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter route{ed,keys,bar};
+    A164Queue bus;
+    openpicalc::tab5::A164 dock;
+    int64_t now=0;
+    auto poll=[&](int64_t elapsed) {
+        dock.poll(now+=elapsed,bus,[&](const std::string& action) {
+            route.dispatch(action,dock.attached);
+        });
+    };
+    auto send=[&](std::initializer_list<uint8_t> events) {
+        bus.events.insert(bus.events.end(),events);
+        poll(10000);
+    };
+    auto tap=[&](Bounds b) {
+        return route.touch_down(portrait,b.x+b.w/2,b.y+b.h/2).update;
+    };
+    auto selected=[&](Workspace view) {
+        const auto sheet=compose(ed,view.width,view.paper_height());
+        const auto& line=row(sheet,RowKind::draft);
+        return ed.input=="12+34" && !ed.selection && ed.draft_selection &&
+               ed.draft_selection->anchor==5 && ed.draft_selection->focus==3 && ed.cursor==3 &&
+               line.math.same_run(3,5) && line.top>=0 && line.bottom<=view.paper_height();
+    };
+
+    bus.addr=0x6d;
+    poll(0); poll(80000);
+    send({0x81,0x01,0x82,0x02,0x8c,0x0c}); // 12+
+    send({0x83,0x03,0x84,0x04}); // 34
+    send({0xb1,0xca,0x4a,0xca,0x4a,0x31}); // Aa + Left twice
+    check(dock.attached && selected(wide),"keyboard handoff starts with 34 selected from the right");
+    bus.addr=0;
+    poll(250000); poll(80000); poll(80000);
+    check(!dock.attached && selected(portrait),"portrait selection keeps its anchor and active end");
+    check(tap(portrait.key(2,2,keys.columns()))==InputUpdate::relayout && ed.input=="12+9" &&
+          ed.cursor==4 && !ed.draft_selection,"after unplugging, touch 9 replaces only 34");
+    check(tap(portrait.tab(3))==InputUpdate::relayout && selected(portrait) && ed.can_redo(),
+          "touch Undo restores the selection and keeps a redo step");
+    bus.addr=0x6d;
+    poll(200000); poll(80000);
+    check(dock.attached && selected(wide) && ed.can_redo(),"reattaching keeps the touch undo state");
+    send({0xc0,0xa6,0x26,0x40}); // Ctrl+Y
+    check(ed.input=="12+9" && ed.cursor==4 && !ed.draft_selection && !ed.can_redo(),
+          "Ctrl+Y replays a touch replacement after docking");
+    send({0xc0,0xc2,0x42,0x40}); // Ctrl+Z
+    check(selected(wide),"Ctrl+Z restores the selected digits after the handoff");
+    send({0x88,0x08,0xc0,0xa6,0x26,0x40}); // 8, Ctrl+Y
+    check(!ed.can_redo() && ed.input=="12+8" && ed.cursor==4 && ed.history.empty(),
+          "replacement after undo discards the old redo branch without submitting");
+    send({0xbd,0x3d});
+    check(ed.history.size()==1 && ed.history.back().input=="12+8" && ed.result=="20",
+          "the completed handoff submits one calculation");
+
+    // Ctrl+* inserts a structured fraction. Tab into its denominator, then
+    // choose logBase using Ctrl+K, L, Down three times and Enter.
+    send({0xc0,0x98,0x18,0x40,0x81,0x01,0xa0,0x20});
+    check(ed.input=="(1)/()" && ed.fraction_bars==std::vector<int>{3} && ed.cursor==5,
+          "the fraction template shortcut and Tab put the caret in the denominator");
+    send({0xc0,0xb9,0x39,0x40,0xba,0x3a});
+    send({0xcb,0x4b,0xcb,0x4b,0xcb,0x4b});
+    check(bar.panel==Toolbar::Panel::catalog && bar.command("Enter")=="logBase" &&
+          ed.input=="(1)/()" && ed.cursor==5,"catalog navigation leaves the open fraction untouched");
+    send({0xbd,0x3d});
+    check(!bar.open() && ed.input=="(1)/(log(,))" && ed.cursor==10 && ed.history.size()==1,
+          "the logBase shortcut opens the base without submitting the fraction");
+    send({0x82,0x02,0xa0,0x20,0x88,0x08}); // 2, Tab, 8
+    check(ed.input=="(1)/(log(8,2))" && ed.cursor==10 && ed.history.size()==1,
+          "Tab moves from the base into the argument in the denominator");
+    send({0xbd,0x3d});
+    check(ed.history.size()==2 && ed.input.empty() && ed.result=="1/3",
+          "a nested keyboard fraction evaluates exactly on the final Enter");
+}
+
 void keyboard_dock_checks() {
     const Workspace touch{720,1280,false}, wide{1280,720,true};
     Toolbar bar;
@@ -1424,27 +1524,7 @@ void keyboard_dock_checks() {
         }
         check(ok,"portrait key corners and landscape keyboard exclusion");
     }
-    struct Queue {
-        uint8_t addr=0x6c, version=1, mode=1;
-        int writes=0;
-        std::vector<uint8_t> events;
-        bool read(uint8_t reg,uint8_t& value) {
-            switch (reg) {
-            case 0xff: value=addr; break;
-            case 0xfe: value=version; break;
-            case 0x10: value=mode; break;
-            case 2: value=uint8_t(events.size()); break;
-            case 0x20:
-                if (events.empty()) return false;
-                value=events.front();
-                events.erase(events.begin());
-                break;
-            default: return false;
-            }
-            return true;
-        }
-        bool normal() { ++writes; mode=0; return true; }
-    } bus;
+    A164Queue bus;
     openpicalc::tab5::A164 device;
     Editor ed;
     InputRouter router{ed,soft,bar};
@@ -1763,6 +1843,7 @@ int main() {
     approximation_checks();
     input_routing_checks();
     keyboard_dock_checks();
+    keyboard_handoff_checks();
     polynomial_checks();
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
     const auto product_issue=openpicalc::diagnostics::check_product_recall();

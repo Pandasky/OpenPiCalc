@@ -44,6 +44,28 @@ void selection_scroll_checks() {
     check(route.cancel_selection()==Update::repaint && !ed.selection,
           "manual scrolling cancels the selection without revealing an edge");
 
+    // Select the final four digits on the wide screen, then unplug the keyboard.
+    const auto docked=compose(ed,wide.width,wide.paper_height());
+    const auto& number=row(docked,RowKind::answer);
+    const auto& tail=number.math.rows.back();
+    const int step=(6*number.math.plain_size+4)/8;
+    const int right=number.x+tail.x+tail.width, y=number.axis+(tail.top+tail.bottom)/2;
+    check(route.tap(docked,right-step/2,y)==Update::repaint &&
+          retained.reveal_selection(ed,height,0)==-row(retained,RowKind::answer).top,
+          "reflow of a whole oversized answer still starts at its top");
+    check(number.select_range(ed,right-4*step+step/2,y,right-step/2,y) &&
+          ed.selection && ed.selection->begin()==448 && ed.selection->end()==452 &&
+          ed.result.substr(448)=="9376","landscape drag selects the last four digits");
+    scroll=retained.reveal_selection(ed,height,0);
+    check(scroll==0 && last+scroll<=height && last+scroll>0 &&
+          retained.history_focus_delta(ed,height,scroll)==0,
+          "unplugging the dock keeps the last four selected digits visible");
+    scroll=retained.reveal_selection(ed,height,retained.scroll_limit);
+    check(scroll+last==height && ed.history_focus_source()==451,
+          "reflow scrolls only enough to reveal the active end when clipped");
+    check(route.dispatch("Enter",false)==Update::relayout && ed.input=="9376" &&
+          ed.cursor==4 && ed.history.size()==1,"after reflow Enter inserts exactly the visible selection");
+
     // Simulated shifted arrows on a landscape answer taller than the screen.
     ed=Editor{};
     ed.history.emplace_back("10^1023",std::string("1")+std::string(1023,'0'));

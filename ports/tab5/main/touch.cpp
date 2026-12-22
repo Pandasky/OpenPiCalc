@@ -504,6 +504,7 @@ bool present(const Session::Angle* snapshot=nullptr) {
     auto blocked=progress ? progress->disabled(view(),keys) : openpicalc::BusyKeys{};
     const auto tools=recovery.missing() ? SelectionTools::hidden : router.selection_tools(view());
     blocked.selection_strip=tools==SelectionTools::open;
+    blocked.landscape=dock.attached;
     bool in_view=caret_in_view;
     if (dirty || !page.current || page.caret_on!=show_caret) {
         page.current=false;
@@ -834,7 +835,9 @@ static void poll_input() {
         }
         return;
     }
-    if (recovery.pending()) wait_release=true;
+    // Consume a contact that began over the old layout through release.
+    if (recovery.pending() || (down && page_ring.orientation_changing(sampled_frame,dock.attached)))
+        wait_release=true;
     if (wait_release) {
         if (!down) { wait_release=false; held=false; }
         return;

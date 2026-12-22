@@ -122,6 +122,12 @@ int Worksheet::reveal_selection(Editor& editor,int height,int previous_scroll) c
         const auto& text=range.answer ? record.answer : record.input;
         range.view_literal=line.math.literal;
         if (range.begin()==0 && range.end()==int(text.size())) range.literal=range.view_literal;
+        else if (line.bottom-line.top>height) {
+            // Reflow can put a partial selection offscreen. Keep its active
+            // endpoint visible without jumping back to the top of a tall row.
+            offset+=history_focus_delta(editor,height,offset);
+            break;
+        }
         if (line.bottom+offset>height) offset=height-line.bottom;
         if (line.top+offset<0) offset=-line.top;
         break;

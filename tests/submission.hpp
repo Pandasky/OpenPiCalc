@@ -12,6 +12,31 @@ void submission_checks() {
         return cas.evaluate(*request,mode,Session::Syntax::calculator);
     };
     const Workspace portrait{720,1280,false}, wide{1280,720,true};
+    // Until the old orientation has retired, a press on landscape paper
+    // can coincide with the portrait Enter key. Physical keys remain usable.
+    {
+        openpicalc::DisplayPages pages;
+        openpicalc::BusyKeys horizontal{};
+        horizontal.landscape=true;
+        Toolbar bar;
+        pages.submit(1,UINT32_MAX-2,horizontal);
+        check(pages.orientation_changing(UINT32_MAX-1,true) &&
+              !pages.blocks_command(UINT32_MAX-1,bar,"Up") &&
+              !pages.blocks_command(UINT32_MAX-1,bar,"Enter"),
+              "attaching the keyboard guards touch without suppressing physical keys");
+        check(!pages.orientation_changing(UINT32_MAX,true) &&
+              pages.orientation_changing(UINT32_MAX,false),
+              "unplugging guards portrait touch even before its first frame is submitted");
+        pages.submit(2,UINT32_MAX);
+        check(pages.orientation_changing(0,false),"one refresh cannot retire the landscape touch targets");
+        pages.submit(0,0);
+        check(!pages.orientation_changing(1,false),
+              "two refreshes release portrait touch across counter wrap with another page queued");
+        pages.submit(1,1,horizontal);
+        check(pages.orientation_changing(2,true) && pages.orientation_changing(2,false) &&
+              !pages.orientation_changing(3,true),
+              "a rapid orientation reversal waits for the last mismatched page");
+    }
     {
         Editor ed;
         Keyboard keys;
