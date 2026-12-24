@@ -54,7 +54,7 @@ giac::gen calculator_log(const giac::gen& arg,const giac::context* ctx) {
 
 // Only rewrite a complete call name, never a substring of an identifier or string.
 // Keep the original spelling in the editable worksheet and all cursor offsets.
-std::string calculator_calls(const std::string& input) {
+std::string calculator_expression(const std::string& input) {
     std::string out;
     auto name_char=[](unsigned char c){ return std::isalnum(c) || c=='_' || c>=128; };
     size_t copied=0;
@@ -66,6 +66,10 @@ std::string calculator_calls(const std::string& input) {
                 if (c==quote) break;
                 if (c=='\\' && i<input.size()) ++i;
             }
+        } else if (input[i]=='/' && i+1<input.size() && (input[i+1]=='/' || input[i+1]=='*')) {
+            // A second operator can turn the rest of a worksheet entry into a
+            // Giac comment. Reject it before evaluation, including assignments.
+            throw std::runtime_error(input[i+1]=='/' ? "Check //" : "Check /*");
         } else if (name_char(input[i])) {
             size_t start=i++;
             while (i<input.size() && name_char(input[i])) ++i;
@@ -172,8 +176,10 @@ Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax sy
         input_count=giac::history_in(ctx).size();
         output_count=giac::history_out(ctx).size();
         std::string translated;
-        if (syntax==Syntax::calculator && expression.find("log")!=std::string::npos) {
-            try { translated=calculator_calls(expression); }
+        if (syntax==Syntax::calculator &&
+            (expression.find("log")!=expression.npos || expression.find("//")!=expression.npos ||
+             expression.find("/*")!=expression.npos)) {
+            try { translated=calculator_expression(expression); }
             catch (const std::runtime_error& e) { return {false,e.what()}; }
         }
         const char* raw=caseval(translated.empty() ? expression.c_str() : translated.c_str());
@@ -188,6 +194,12 @@ Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax sy
         std::string text(raw ? raw : "no result");
         auto valid_result=[&] { return raw && text!="undef" && text.rfind("GIAC_ERROR:",0)!=0; };
 #ifndef OPENPICALC_RAW_GIAC
+        // The parser may recover a partial tree such as undef(9) when two
+        // calls lack an operator. Do not publish it as a successful answer.
+        if (syntax==Syntax::calculator && appended && valid_result() && giac::first_error_line(ctx)) {
+            discard_new_history();
+            return {false,"Syntax error"};
+        }
         if (raw && appended &&
             outputs.back().type==giac::_SYMB && polynomial(inputs.back(),*ctx) &&
             polynomial(outputs.back(),*ctx)) {

@@ -2008,6 +2008,7 @@ void catalog_checks() {
           "recall preserves fraction and log fields");
 }
 
+#include "template_roundtrip.hpp"
 #include "edit_selection.hpp"
 #include "history_undo.hpp"
 #include "log_selection.hpp"
@@ -2064,6 +2065,7 @@ int main() {
     mixed_operand_checks();
     function_field_checks();
     nested_template_checks();
+    template_roundtrip::checks();
     missing_field_checks();
     draft_space_checks();
     wrapping_checks();

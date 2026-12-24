@@ -14,6 +14,17 @@ struct Box {
     std::vector<int> children;
 };
 
+// Keep Giac operators outside the worksheet grammar intact. In particular,
+// a range, bitwise xor or element-wise division is not a single divisor.
+bool can_stack_division(std::string_view text) {
+    if (text.find("..")!=text.npos || text.find("^^")!=text.npos) return false;
+    for (size_t i=0;i+1<text.size();) {
+        if (text[i]=='.' && std::string_view("/*^").find(text[i+1])!=text.npos) return false;
+        i=math_token_end(text,i);
+    }
+    return true;
+}
+
 // Annotated Frac templates are whole operands even next to a linear slash.
 struct Typesetter {
     std::string_view s;
@@ -24,7 +35,8 @@ struct Typesetter {
     Layout view;
 
     Typesetter(std::string_view text,bool result,const std::vector<int>* bars,bool stack)
-        : s(text), output(result), stack_linear(stack || !bars),
+        : s(text), output(result), stack_linear((stack || !bars) &&
+              (text.find('/')==text.npos || can_stack_division(text))),
           spans(bars ? fraction_spans(text,*bars) : std::vector<FractionSpan>{}) {}
 
     const FractionSpan* span_at(int begin,int end) const {
@@ -94,7 +106,7 @@ struct Typesetter {
         }
         if (const auto* span=span_at(a,b); span && span->end==b)
             return make_fraction(a,span->bar,b,z);
-        int depth=0, relation=-1, low=-1, product=-1, exponent=-1;
+        int depth=0, relation=-1, low=-1, product=-1, division=-1, exponent=-1;
         for (int i=a; i<b; ++i) {
             if (s[i]=='(' && depth==0) {
                 if (const auto* span=span_at(i,b)) { i=span->end-1; continue; }
@@ -111,11 +123,16 @@ struct Typesetter {
                 if (c=='=') relation=i;
                 if (c==',' || ((c=='+' || c=='-') && i>a &&
                     std::string_view("+-*/^,(").find(s[i-1])==std::string_view::npos)) low=i;
-                if (c=='*' || c=='/') product=i;
+                if (c=='^' && i+1<b && s[i+1]=='^') { ++i; continue; }
+                if (c=='*') product=i;
+                if (c=='/') division=i;
                 if (c=='^' && exponent<0) exponent=i;
             }
         }
-        int op=relation>=0 ? relation : low>=0 ? low : product>=0 ? product : exponent;
+        // Keep a*b/c as a*(b/c). Turning a*b into a grouped numerator can
+        // round or overflow before cancellation. Explicit groups stay intact.
+        int op=relation>=0 ? relation : low>=0 ? low : product>=0 ? product :
+               division>=0 ? division : exponent;
         if (op>=0) {
             char c=s[op];
             if (c=='/' && stack_linear) return make_fraction(a,op,b,z);
@@ -339,7 +356,18 @@ struct Typesetter {
                 place(v.children[1],rx,ry);
                 if (right.kind==group) stop(v.b,x+v.w,y,v.scale);
             } else {
+                // In a^(b)^(c) the first exponent is also the base of the
+                // nested power. Keep the visible parentheses and its own field.
+                const bool chained=left.a>0 && s[left.a-1]=='^' && s[left.a]=='(' &&
+                                   close(left.a,left.b)==left.b-1;
+                const auto first_stop=view.stops.size();
+                if (chained && !output) {
+                    const int w=advance(left.scale);
+                    view.fields.push_back({left.a+1,left.b-1,left.a-1,left.b,left.b,
+                        x+w,y,left.w-2*w,left.up,left.down,"Fill the exponent"});
+                }
                 place(v.children[0],x,y);
+                if (chained) view.stops[first_stop].tappable=false;
                 int rx=x+left.w+2, ry=y-left.up-right.down+3;
                 if (right.kind==group) field(right,left.b,v.b,v.b,rx,ry,"Fill the exponent");
                 place(v.children[1],rx,ry);
@@ -394,6 +422,7 @@ bool restore_fractions(std::string& text,std::vector<int>& bars) {
     // Other Giac syntax (strings, lists, assignments, etc.) must round trip verbatim.
     if (!uses_math_characters(text)) return true;
     Typesetter t{text,false,&bars,true};
+    if (!t.stack_linear) return true;
     t.parse(0,int(text.size()),32);
     std::vector<int> opens(text.size()+1), closes(text.size()+1);
     std::vector<bool> fraction(text.size());

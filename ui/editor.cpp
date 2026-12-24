@@ -64,9 +64,20 @@ bool single_math_argument(const std::string& text) {
     return true;
 }
 
+// A typed sqrt before Frac uses the numerator's '(' as its own opening
+// delimiter. There is a visible caret position between the root and Frac.
+int shared_radical_end(const std::string& text,int pos,const std::vector<int>& bars) {
+    if (pos<4 || text[pos-1]!='t' || text[pos]!='(' || bars.empty() ||
+        function_before(text,pos)!="sqrt") return -1;
+    for (const auto& span:fraction_spans(text,bars))
+        if (span.begin==pos) return span.end;
+    return -1;
+}
+
 // Only the field immediately left of the caret may be erased or re-entered.
 bool backspace_template(std::string& text,int& cursor,const std::vector<int>& bars) {
     int edge=cursor-1;
+    if (shared_radical_end(text,cursor,bars)>=0) { cursor-=4; return true; }
     if (text[edge]==',') {
         int open=argument_separator(text,edge);
         if (open<0) return false;
@@ -202,6 +213,16 @@ static Calculation submitted_expression(const std::string& input,const std::vect
     return item;
 }
 
+// Giac accepts ** as a power. Normalize only the display copy, after building
+// the request, so malformed inputs like **** cannot become a valid ^^.
+static void display_powers(Calculation& item) {
+    if (item.input.find("**")==item.input.npos || !uses_math_characters(item.input)) return;
+    for (auto at=item.input.find("**");at!=item.input.npos;at=item.input.find("**",at+1)) {
+        item.input.replace(at,2,1,'^');
+        for (int& bar:item.fraction_bars) if (bar>int(at)) --bar;
+    }
+}
+
 static std::string evaluation_text(std::string_view input,const std::vector<int>& bars) {
     if (bars.empty()) return std::string(input);
     std::vector<int> opens(input.size()+1), closes(input.size()+1);
@@ -321,17 +342,30 @@ void Editor::reset_draft() {
 
 void Editor::insert_text(const std::string& text,int back,const std::vector<int>& bars,
                          size_t history_prefix) {
-    const int first=draft_selection ? draft_selection->begin() : cursor;
-    const int last=draft_selection ? draft_selection->end() : cursor;
+    int first=draft_selection ? draft_selection->begin() : cursor;
+    int last=draft_selection ? draft_selection->end() : cursor;
     const int delta=int(text.size())-(last-first);
-    const int old_size=int(input.size());
-    const int size=old_size+delta;
+    const int end=first==last ? shared_radical_end(input,first,fraction_bars) : -1;
+    const int size=int(input.size())+delta+(end>=0 ? 2 : 0);
     if (size>limit) { result="Input limit: 128 characters"; error=true; return; }
     if (text.empty() && first==last) return;
     // Replace as a single edit. Reserve before changing the selection or undo history.
     if (size_t(size)>input.capacity()) input.reserve(size);
     fraction_bars.reserve(fraction_bars.size()+bars.size());
     remember_edit();
+    if (end>=0) {
+        // Inserting before the fraction now needs a separate pair of radical
+        // delimiters. Reserve and undo the whole change as one edit.
+        for (int pos:{end,first}) {
+            for (int i=int(input.size());i>pos;--i) recalled_dots[i]=recalled_dots[i-1];
+            recalled_dots.reset(pos);
+            input.insert(pos,1,pos==first ? '(' : ')');
+            for (int& bar:fraction_bars) if (bar>=pos) ++bar;
+        }
+        ++first;
+        ++last;
+    }
+    const int old_size=int(input.size());
     input.replace(first,last-first,text);
     const auto before=recalled_dots;
     for (int i=last;i<old_size;++i) recalled_dots[i+delta]=before[i];
@@ -598,6 +632,7 @@ std::optional<std::string> Editor::begin_submission(bool approximate) {
         }
         item.approximate=approximate;
         auto expression=evaluation_text(item.input,item.fraction_bars);
+        display_powers(item);
         // Prepare first. From here on no allocation is needed to park the
         // original draft or restore it on a failed evaluation.
         auto& saved=submission.emplace(std::move(item));

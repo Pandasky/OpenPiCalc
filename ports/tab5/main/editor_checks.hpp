@@ -320,6 +320,29 @@ inline const char* check_draft_operators() {
         editor.press("Del");
         if (editor.draft_layout().marks.size()!=2) return "box after deleting operand";
     }
+    // Use the same editor on device and host. Recalling the original must
+    // not regroup a product or apply an exponent to the whole quotient.
+    for (bool decimal:{false,true}) {
+        ui::Editor ed;
+        if (decimal) {
+            for (auto k:{"floor","0",".","3","*","3","/","3","-","0",".","3"}) ed.press(k);
+        } else {
+            for (auto k:{"9","/","3","*","*","2"}) ed.press(k);
+        }
+        ed.press("Enter");
+        const auto expected=decimal ? "0" : "1";
+        if (ed.error || ed.result!=expected) return "initial operator grouping";
+        ed.press("Up"); ed.press("Up"); ed.press("Enter");
+        if (ed.error || ed.input.empty() || ed.history.size()!=1) return "operator recall";
+        ed.press("Enter");
+        if (ed.error || ed.result!=expected || ed.history.size()!=2) return "changed operator grouping";
+    }
+    ui::Editor ed;
+    for (auto k:{"9","/","3","/","2","Left","Left","Del","Enter"}) ed.press(k);
+    if (!ed.error || ed.result!="Check //" || ed.input!="9//2" || ed.cursor!=2 ||
+        !ed.history.empty()) return "missing divisor";
+    ed.press("3"); ed.press("Enter");
+    if (ed.error || ed.result!="3/2" || ed.history.size()!=1) return "correct divisor";
     return nullptr;
 }
 
