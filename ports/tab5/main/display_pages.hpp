@@ -165,12 +165,14 @@ private:
     uint32_t retired_at[3]={}, submitted_at=0;
 };
 
-// If a history arrow targets an outgoing frame, don't apply its queued
-// Enter or Del to the draft. An edit or a new poll starts a fresh command.
+// Navigation that misses its history row must not select, delete or submit
+// the draft instead. An edit or a new poll starts a fresh command.
 class KeyboardBatch {
 public:
-    bool blocks(const DisplayPages& pages,uint32_t epoch,const ui::Toolbar& bar,std::string_view key) {
-        const bool blocked=pages.blocks_command(epoch,bar,key);
+    bool blocks(const DisplayPages& pages,uint32_t epoch,const ui::Toolbar& bar,
+                std::string_view key,bool busy=false) {
+        if (missed_arrow && ui::adjusts_history_edge(key)) return true;
+        const bool blocked=(busy && bar.navigates_history(key)) || pages.blocks_command(epoch,bar,key);
         const bool wrong_target=missed_arrow && (key=="Enter" || key=="Approx" || key=="Del");
         missed_arrow=blocked && bar.navigates_history(key);
         return blocked || wrong_target;

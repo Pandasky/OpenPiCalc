@@ -468,6 +468,22 @@ bool Editor::LogSpan::project(int& first,int& end,bool literal) const {
     return true;
 }
 
+std::optional<Editor::Edge> Editor::history_edge() const {
+    if (!selection || busy() || selection->index>=history.size()) return {};
+    const auto& range=*selection;
+    const auto& item=history[range.index];
+    const int length=int((range.answer ? item.answer : item.input).size());
+    if (range.begin()<0 || range.begin()>=range.end() || range.end()>length) return {};
+    // Dragging over all visible symbols may omit hidden template delimiters.
+    int first=0, end=length;
+    if (history_marks) {
+        while (first<range.begin() && !(*history_marks)[history_source(first)]) ++first;
+        while (end>range.end() && !(*history_marks)[history_source(end-1)]) --end;
+    }
+    if (first==range.begin() && end==range.end()) return {};
+    return range.focus<range.anchor ? Edge::start : Edge::end;
+}
+
 void Editor::move_history_edge(Edge edge,int step) {
     if ((step!=-1 && step!=1) || (edge!=Edge::start && edge!=Edge::end)) return;
     adjust_history_selection(step<0,edge);
@@ -528,7 +544,11 @@ void Editor::insert_selection(const HistorySelection& selected) {
     if ((begin!=0 || end!=int(source.size())) && source.size()<=limit &&
         source.find('(')!=std::string::npos) {
         const std::vector<int> no_bars;
-        include_hidden_delimiters(source,selected.answer ? no_bars : item.fraction_bars,begin,end);
+        if (!include_hidden_delimiters(source,selected.answer ? no_bars : item.fraction_bars,begin,end)) {
+            result="Select a complete expression";
+            error=true;
+            return;
+        }
     }
     // Reject a long selection before copying it out of worksheet storage.
     if (end-begin>limit) { result="Input limit: 128 characters"; error=true; return; }
@@ -588,6 +608,10 @@ bool Editor::history_key(const std::string& key) {
         pos+=key=="Up" ? -1 : 1;
         if (pos>=int(history.size())*2) selection.reset();
         else if (pos>=0) select_history(pos/2,pos%2!=0);
+        return true;
+    }
+    if (key=="SwitchEdge") {
+        if (history_edge()) std::swap(selection->anchor,selection->focus);
         return true;
     }
     if (key=="Shift+Left" || key=="Shift+Right") {

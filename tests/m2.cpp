@@ -2008,6 +2008,7 @@ void catalog_checks() {
           "recall preserves fraction and log fields");
 }
 
+#include "input_parity.hpp"
 #include "template_roundtrip.hpp"
 #include "edit_selection.hpp"
 #include "history_undo.hpp"
@@ -2019,6 +2020,7 @@ void catalog_checks() {
 #include "submission.hpp"
 
 int main() {
+    input_parity::checks();
     submission_checks();
     edit_selection_checks();
     history_undo_checks();

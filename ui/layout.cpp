@@ -6,7 +6,7 @@
 
 namespace openpicalc::ui {
 namespace {
-enum Kind { glyphs, sequence, fraction, power, radical, group, call, logarithm };
+enum Kind { glyphs, paired_paren, sequence, fraction, power, radical, group, call, logarithm };
 int advance(int height) { return (6*height+4)/8; }
 struct Box {
     Kind kind;
@@ -237,6 +237,20 @@ struct Typesetter {
             }
             parts.clear();
             for (int i=0;i<int(s.size());++i) parts.push_back(literal(i,i+1,size));
+            // A stacked Frac is one operand. In linear form sqrt(a)/(b),
+            // k/(a)/(b) and k^(a)/(b) would all change the grouping.
+            for (const auto& span:spans) {
+                const int a=span.begin, b=span.end;
+                const bool prefix=a>0 && (s[a-1]=='^' || s[a-1]=='/' ||
+                    (a>=2 && s.substr(a-2,2)=="**") || !function_before(s,a).empty());
+                const bool base=b<int(s.size()) && (s[b]=='^' || s.substr(b,2)=="**");
+                if (!prefix && !base) continue;
+                for (int pos:{a,b-1}) {
+                    auto& paren=boxes[parts[pos]];
+                    paren.kind=paired_paren;
+                    paren.w*=2;
+                }
+            }
         }
         view.width=width;
         for (size_t start=0;start<parts.size();) {
@@ -286,7 +300,13 @@ struct Typesetter {
     }
     void place(int id,int x,int y) {
         const auto& v=boxes[id];
-        if (v.kind==glyphs) {
+        if (v.kind==paired_paren) {
+            // The two glyphs share a source offset and a single caret step.
+            stop(v.a,x,y,v.scale);
+            for (int dx:{0,v.w/2})
+                view.marks.push_back({Mark::letter,x+dx,y-v.up,v.w/2,v.scale,v.scale,s[v.a],v.a});
+            stop(v.b,x+v.w,y,v.scale);
+        } else if (v.kind==glyphs) {
             if (v.a==v.b) view.marks.push_back({Mark::slot,x+2,y-v.up+3,v.w-4,v.scale-6,0,0,v.a});
             for (int i=v.a; i<v.b; ++i) {
                 stop(i,x,y,v.scale);
@@ -401,7 +421,7 @@ const std::bitset<Editor::limit>* Editor::history_highlights() {
     return &*history_marks;
 }
 
-void include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
+bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end) {
     // The user selects visible glyphs. Complete only crossed template boundaries,
     // from innermost to outermost, leaving a single selected field on its own.
@@ -414,7 +434,14 @@ void include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
         if (box.kind==group && begin==box.a+1 && end>=box.b) begin=box.a;
         if ((box.kind==group || box.kind==radical) && end==box.b-1 && begin<=box.a)
             end=box.b;
+        // A typed prefix can share the numerator's parentheses. They close
+        // the numerator, never a root or exponent spanning the whole fraction.
+        if (box.kind==radical || box.kind==power) {
+            const auto& arg=t.boxes[box.children.back()];
+            if (arg.kind==fraction && begin<arg.a && end>arg.a && end<arg.b) return false;
+        }
     }
+    return true;
 }
 
 bool restore_fractions(std::string& text,std::vector<int>& bars) {

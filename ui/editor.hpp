@@ -62,6 +62,8 @@ struct Editor {
     bool select_draft(int anchor,int focus,const Layout& layout);
     void select_history(size_t index, bool answer,bool literal=false);
     enum class Edge { start, end };
+    // A whole item has no active edge until the user starts shrinking it.
+    std::optional<Edge> history_edge() const;
     // Move one endpoint by a visible symbol (-1 or +1), keeping at least one selected.
     void move_history_edge(Edge edge,int step);
     // Null for plain selections where every offset is visible.
@@ -199,7 +201,8 @@ struct Layout {
 // Convert the history typesetter's fractions into editable Frac fields.
 // Returns false if a partial selection cuts through a division.
 bool restore_fractions(std::string& text,std::vector<int>& bars);
-void include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
+// Reject a selection that would borrow a numerator's delimiters to close its parent.
+bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end);
 
 // Coordinates are relative to the left edge and the expression's math axis.

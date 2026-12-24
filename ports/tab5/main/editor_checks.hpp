@@ -198,6 +198,18 @@ inline const char* check_input_modes() {
         undo();
         if (ed.input!="12+34" || ed.cursor!=cursor) return "A164 fraction digit undo";
     }
+    // From the same two stacked fractions, take only the first denominator.
+    for (int i=0;i<4;++i) press(0xbb);
+    event(0xb1);
+    for (int i=0;i<4;++i) press(0xca);
+    event(0x31);
+    event(0xc0); press(0xa0); event(0x40); // Ctrl+Tab
+    if (ed.history_edge()!=Editor::Edge::start) return "A164 switch selection edge";
+    event(0xb1); press(0xcc); press(0xcc); event(0x31);
+    press(0xbd);
+    if (ed.error || ed.input!="12+334" || ed.history.size()!=rows) return "A164 middle digit";
+    undo();
+    if (ed.input!="12+34" || ed.cursor!=cursor) return "A164 middle digit undo";
     return nullptr;
 }
 

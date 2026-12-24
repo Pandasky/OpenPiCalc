@@ -3,6 +3,10 @@
 #include "catalog.hpp"
 
 namespace openpicalc::ui {
+inline bool adjusts_history_edge(std::string_view action) {
+    return action=="Shift+Left" || action=="Shift+Right" || action=="SwitchEdge";
+}
+
 struct Workspace {
     int width,height;
     bool physical;

@@ -1,0 +1,377 @@
+#pragma once
+
+namespace input_parity {
+constexpr Workspace tall{720,1280,false}, wide{1280,720,true};
+
+struct Calculator {
+    Editor ed;
+    Keyboard keys;
+    Toolbar bar;
+    InputRouter route{ed,keys,bar};
+    openpicalc::tab5::A164 dock;
+    A164Queue bus;
+    int64_t now=0;
+    Calculator() {
+        bus.addr=dock.address;
+        bus.mode=0;
+        send({});
+        send({});
+    }
+    InputUpdate send(std::initializer_list<uint8_t> sequence) {
+        bus.events=sequence;
+        auto update=InputUpdate::none;
+        dock.poll(now+=100000,bus,[&](const std::string& action) {
+            update=route.dispatch(action,true);
+        });
+        return update;
+    }
+    InputUpdate press(uint8_t key) { return send({key,uint8_t(key&127)}); }
+    InputUpdate chord(uint8_t mod,uint8_t key) {
+        return send({mod,key,uint8_t(key&127),uint8_t(mod&127)});
+    }
+    void tap(Bounds box) {
+        route.touch_down(tall,box.x+box.w/2,box.y+box.h/2);
+    }
+    void select_original(bool physical) {
+        if (physical) {
+            press(0xbb); press(0xbb);
+        } else {
+            const auto page=compose(ed,tall.width,tall.paper_height());
+            const auto& line=row(page,RowKind::expression);
+            route.tap(page,line.x+2,line.axis);
+            tap(tall.select_button());
+        }
+    }
+    void shrink(bool physical,int start,int end) {
+        for (int i=0;i<end;++i) {
+            if (physical) chord(0xb1,0xca);
+            else tap(tall.selection_key(3));
+        }
+        if (physical && start && end) chord(0xc0,0xa0); // Ctrl+Tab
+        for (int i=0;i<start;++i) {
+            if (physical) chord(0xb1,0xcc);
+            else tap(tall.selection_key(1));
+        }
+    }
+    void enter(bool physical) {
+        if (physical) press(0xbd);
+        else tap(tall.key(5,4,keys.columns()));
+    }
+};
+
+void fraction_boundary_checks() {
+    // Both entry paths show a single fraction under the radical or in the exponent.
+    // Removing the denominator and bar must not complete a different expression.
+    for (bool power:{false,true}) for (bool shared:{false,true}) {
+        for (bool physical:{false,true}) {
+            Calculator c;
+            auto& ed=c.ed;
+            if (power) ed.press("4");
+            if (shared) type(ed,power ? "**" : "sqrt");
+            else ed.press(power ? "Power" : "sqrt");
+            ed.press("Frac"); ed.press(power ? "3" : "9");
+            ed.press("Next"); ed.press(power ? "2" : "4");
+            c.enter(physical);
+            check(!ed.error && ed.history.size()==1 && (power || ed.result=="3/2"),
+                  "nested fraction accepts typed and template prefixes");
+            const auto answer=ed.result;
+            type(ed,"2*");
+            c.select_original(physical);
+            c.shrink(physical,0,2);
+            c.enter(physical);
+            check(ed.error && ed.result=="Select a complete expression" && ed.input=="2*" &&
+                  ed.cursor==2 && ed.history.size()==1 && !ed.selection,
+                  "partial fraction cannot turn a root or power into a different expression");
+            ed.press("Undo");
+            check(!ed.error && ed.input=="2","rejecting a partial fraction adds no undo step");
+            ed.press("Clear");
+            c.select_original(physical);
+            c.enter(physical);
+            check(ed.fraction_bars.size()==1 && ed.history.size()==1,
+                  "complete root or power still inserts one editable fraction");
+            c.enter(physical);
+            check(!ed.error && ed.result==answer && ed.history.size()==2,
+                  "complete fraction preserves the original result");
+        }
+    }
+    Calculator c;
+    type(c.ed,"sqrt(9)/(4)");
+    c.press(0xbd);
+    c.select_original(true);
+    c.shrink(true,0,2);
+    c.press(0xbd);
+    check(!c.ed.error && c.ed.input=="sqrt(9)" && c.ed.fraction_bars.empty(),
+          "ordinary division after a whole root still allows recalling that root");
+}
+
+void missed_history_checks() {
+    for (bool busy:{false,true}) for (uint8_t arrow:{0xbb,0xcb}) {
+        for (uint8_t shift_arrow:{0xca,0xcc}) for (uint8_t confirm:{0xbd,0x8d}) {
+            Calculator c;
+            auto& ed=c.ed;
+            ed.history.emplace_back("7","7");
+            if (busy) { type(ed,"1+1"); ed.begin_submission(false); }
+            type(ed,"12+34");
+            c.route.defer_submission=true;
+            openpicalc::DisplayPages pages;
+            pages.submit(1,100);
+            if (!busy) pages.replace_worksheet(wide.paper());
+            openpicalc::KeyboardBatch batch;
+            c.bus.events={arrow,uint8_t(arrow&127),0xb1,shift_arrow,uint8_t(shift_arrow&127),
+                          0x31,confirm,uint8_t(confirm&127)};
+            int blocked=0;
+            c.dock.poll(c.now+=100000,c.bus,[&](const std::string& action) {
+                if (batch.blocks(pages,100,c.bar,action,ed.busy())) ++blocked;
+                else c.route.dispatch(action,true);
+            });
+            check(blocked==3 && c.bus.events.empty() && ed.input=="12+34" && ed.cursor==5 &&
+                  !ed.selection && !ed.draft_selection && ed.history.size()==1,
+                  "a missed history selection cannot submit or delete the draft");
+            c.press(0x8d);
+            check(ed.input=="12+3","a fresh Del still edits the draft");
+        }
+    }
+}
+
+void range_checks() {
+    const std::string source="12+34+56";
+    int count=0;
+    for (int first=0;first<8;++first) for (int end=first+1;end<=8;++end) {
+        for (bool physical:{false,true}) {
+            Calculator c;
+            c.ed.history.emplace_back(source,"102");
+            c.select_original(physical);
+            c.shrink(physical,first,8-end);
+            const auto& range=c.ed.selection;
+            if (!range || range->begin()!=first || range->end()!=end ||
+                c.ed.history_focus_source()!=(first ? first : end-1)) {
+                std::cerr<<"range "<<first<<".."<<end<<" physical="<<physical<<'\n';
+                check(false,"touch and A164 match the requested range");
+            }
+        }
+        ++count;
+    }
+    check(count==36,"range parity across all 36 nonempty intervals in 12+34+56");
+
+    for (bool physical:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        type(ed,source);
+        c.enter(physical);
+        check(ed.result=="102","middle term fixture starts from a real history entry");
+        type(ed,"2*");
+        c.select_original(physical);
+        c.shrink(physical,3,3);
+        check(ed.history_edge()==Editor::Edge::start && ed.history_focus_source()==3,
+              "the middle term is active at 3");
+        const auto& view=physical ? tall : wide;
+        vertical_sheet(ed,view.width,view.paper_height()).reveal_selection(ed,view.paper_height(),0);
+        c.enter(!physical);
+        check(ed.input=="2*34" && ed.cursor==4 && !ed.selection && ed.history.size()==1,
+              "handoff confirms the middle term without submission");
+        if (physical) c.tap(tall.tab(3)); else c.chord(0xc0,0xc2);
+        check(ed.input=="2*" && ed.cursor==2 && ed.can_redo(),"undo removes just the inserted middle term");
+        if (physical) c.chord(0xc0,0xa6); else c.tap(tall.tab(4));
+        c.enter(physical);
+        check(ed.result=="68" && ed.history.size()==2 && ed.history.back().input=="2*34",
+              "redo and explicit Enter compute 68 once");
+    }
+}
+
+void shortcut_checks() {
+    Calculator c;
+    auto& ed=c.ed;
+    ed.press("Frac"); ed.press("7");
+    const int pos=ed.cursor;
+    check(c.chord(0xc0,0xa0)==InputUpdate::none && ed.cursor==pos &&
+          c.press(0xa0)==InputUpdate::relayout && ed.cursor==5,
+          "Ctrl+Tab leaves the draft alone and plain Tab still visits the denominator");
+    c.press(0x89);
+    c.chord(0xb1,0xca);
+    check(c.chord(0xc0,0xa0)==InputUpdate::none && ed.draft_selection && ed.cursor==5,
+          "Ctrl+Tab cannot move a selected draft digit");
+    c.press(0x80);
+    c.press(0xbd);
+    c.select_original(true);
+    check(c.chord(0xc0,0xa0)==InputUpdate::none && !ed.history_edge(),
+          "Ctrl+Tab leaves a whole history item ready for either direction");
+    c.chord(0xb1,0xcc);
+    check(ed.history_edge()==Editor::Edge::start,"Aa+Right activates the start of a fraction");
+    const auto before=*ed.selection;
+    check(c.send({0xc0,0xa0,0xa0,0x40,0xa0,0x20})==InputUpdate::reveal_edge &&
+          ed.history_edge()==Editor::Edge::end && ed.selection->anchor==before.focus &&
+          ed.selection->focus==before.anchor,"holding Ctrl+Tab swaps once even if Ctrl comes up first");
+    c.chord(0xb1,0xca);
+    check(ed.history_focus_source()==3 && c.chord(0xc0,0xa0)==InputUpdate::reveal_edge &&
+          ed.history_edge()==Editor::Edge::start && ed.history_focus_source()==3,
+          "edge swap works on a single fraction bar");
+    c.chord(0xb1,0xca);
+    check(ed.history_selected(1) && !ed.history_selected(5),"the new end can expand a one-symbol selection");
+    c.chord(0xc0,0xb9);
+    const int focus=c.bar.focus;
+    check(c.chord(0xc0,0xa0)==InputUpdate::none && c.bar.panel==Toolbar::Panel::catalog &&
+          c.bar.focus==focus && ed.history_edge()==Editor::Edge::start,
+          "Ctrl+Tab leaves the open catalog and its selection intact");
+    c.press(0x80);
+    ed.press("Escape");
+    type(ed,"1+2");
+    ed.begin_submission(false);
+    ed.press("5");
+    check(ed.busy() && c.chord(0xc0,0xa0)==InputUpdate::none && ed.input=="5",
+          "Ctrl+Tab during calculation cannot affect the following draft");
+}
+
+void template_checks() {
+    for (bool physical:{false,true}) {
+        for (bool base:{true,false}) {
+            Calculator c;
+            type(c.ed,"log(8,2)");
+            c.enter(physical);
+            c.select_original(physical);
+            c.shrink(physical,base ? 3 : 5,base ? 3 : 1);
+            c.enter(physical);
+            check(c.ed.input==(base ? "2" : "8") && !c.ed.error && c.ed.history.size()==1,
+                  "range parity for the base and argument in display order");
+        }
+        Calculator c;
+        type(c.ed,"sqrt"); c.ed.press("Frac"); c.ed.press("9"); c.ed.press("Next"); c.ed.press("4");
+        c.enter(physical);
+        c.select_original(physical);
+        c.shrink(physical,1,2);
+        c.enter(physical);
+        check(c.ed.input=="9" && !c.ed.error,"a numerator alone remains reusable within a radical");
+    }
+}
+
+void draft_checks() {
+    for (bool physical:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        auto key=[&](int r,int col) { c.tap(tall.key(r,col,c.keys.columns())); };
+        // Start with 1 / log_3(81). Select both digits of the argument in
+        // opposite directions, then change input modes for the replacement.
+        if (physical) {
+            c.chord(0xc0,0x98); c.press(0x81); c.press(0xa0);
+            c.chord(0xc0,0xb9); c.press(0xba);
+            for (int i=0;i<3;++i) c.press(0xcb);
+            c.press(0xbd); c.press(0x83); c.press(0xa0); c.press(0x88); c.press(0x81);
+        } else {
+            key(0,1); key(4,0); key(0,4);
+            c.tap(tall.tab(2)); key(2,4);
+            key(4,2); key(0,4); key(2,1); key(4,0);
+        }
+        check(ed.input=="(1)/(log(81,3))" && ed.cursor==11 && ed.history.empty(),
+              "draft parity before selecting the log argument inside a denominator");
+        if (physical) {
+            c.chord(0xb1,0xca); c.chord(0xb1,0xca);
+        } else {
+            const auto sheet=compose(ed,tall.width,tall.paper_height());
+            const auto& line=row(sheet,RowKind::draft);
+            auto digit=[&](int offset) {
+                for (const auto& m:line.math.marks)
+                    if (m.source==offset && m.kind==Mark::letter)
+                        return std::make_pair(line.x+m.x+m.w/2,line.axis+m.y+m.h/2);
+                return std::make_pair(-1,-1);
+            };
+            const auto a=digit(9), b=digit(10);
+            check(b.first-a.first>=8 && line.select_range(ed,a.first,a.second,b.first,b.second),
+                  "drag selects the complete argument in its field");
+        }
+        const auto& rotated=physical ? tall : wide;
+        auto selected=[&] {
+            const auto page=compose(ed,rotated.width,rotated.paper_height());
+            return ed.draft_selection && ed.draft_selection->begin()==9 && ed.draft_selection->end()==11 &&
+                   ed.cursor==(physical ? 9 : 11) && row(page,RowKind::draft).math.same_run(9,11);
+        };
+        check(selected(),"changing layout preserves both the selected argument and its direction");
+        if (physical) key(2,2); else c.press(0x89);
+        check(!ed.draft_selection && ed.input=="(1)/(log(9,3))" && ed.cursor==10 &&
+              ed.fraction_bars==std::vector<int>{3},"cross-screen replacement changes only the argument");
+        if (physical) c.chord(0xc0,0xc2); else c.tap(tall.tab(3));
+        check(ed.input=="(1)/(log(81,3))" && selected(),"undo restores the argument, focus and highlight");
+        if (physical) c.tap(tall.tab(4)); else c.chord(0xc0,0xa6);
+        c.enter(!physical);
+        check(ed.result=="1/2" && ed.history.size()==1 && ed.history.back().input=="(1)/(log(9,3))",
+              "cross-screen redo and Enter submit the edited denominator once");
+    }
+}
+
+void radical_drag_checks() {
+    for (bool reverse:{false,true}) for (const auto& view:{tall,wide}) {
+        Calculator c;
+        auto& ed=c.ed;
+        type(ed,"sqrt"); ed.press("Frac"); ed.press("9"); ed.press("Next"); ed.press("4");
+        c.enter(view.physical);
+        const auto sheet=compose(ed,view.width,view.paper_height());
+        const auto& line=row(sheet,RowKind::expression);
+        c.route.tap(sheet,line.x+8,line.axis);
+        const int y=line.axis-21, hook=line.x+8, digit=line.x+34;
+        check(line.select_range(ed,reverse ? digit : hook,y,reverse ? hook : digit,y) &&
+              ed.history_selected(0) && ed.history_selected(5) && !ed.history_selected(7),
+              "drag highlights the radical hook and numerator, leaving out the bar");
+        c.enter(!view.physical);
+        check(ed.error && ed.result=="Select a complete expression" && ed.input.empty() &&
+              ed.history.size()==1,"both drag directions reject the incomplete radical");
+    }
+}
+
+void wrapped_fraction_checks() {
+    std::string numerator="9";
+    for (int i=0;i<13;++i) numerator+="+0";
+    const auto fraction="("+numerator+")/(4)";
+    Calculator c;
+    auto& ed=c.ed;
+    type(ed,"sqrt"); ed.press("Frac"); type(ed,numerator); ed.press("Next"); ed.press("4");
+    const auto draft=ed.draft_layout(tall.width-2*Worksheet::margin);
+    const int pos=ed.cursor;
+    const auto caret=draft.caret(pos);
+    check(draft.literal && letters(draft)=="sqrt("+fraction+")" && ed.input=="sqrt"+fraction &&
+          draft.hit(caret.x,caret.y)==pos && draft.field_at(pos) && draft.field_at(pos)->end==pos,
+          "portrait fallback groups an entire fraction without adding an editable delimiter");
+    c.enter(true);
+    const auto h=vertical_sheet(ed,wide.width,wide.paper_height());
+    const auto v=vertical_sheet(ed,tall.width,tall.paper_height());
+    check(!row(h,RowKind::expression).math.literal && ed.result=="3/2" &&
+          letters(row(v,RowKind::expression).math)=="sqrt("+fraction+")",
+          "wrapped history displays the same grouped radical as landscape");
+    c.select_original(true);
+    h.reveal_selection(ed,wide.paper_height(),0);
+    c.shrink(true,0,2);
+    v.reveal_selection(ed,tall.paper_height(),0);
+    c.enter(false);
+    check(ed.error && ed.input.empty() && ed.history.size()==1,
+          "changing orientation cannot complete a root using only its numerator");
+    c.select_original(false);
+    c.enter(false);
+    check(ed.input=="sqrt"+fraction && ed.fraction_bars.size()==1 && ed.cursor==int(ed.input.size()),
+          "visible grouping does not duplicate source parentheses on recall");
+    c.enter(false);
+    check(ed.result=="3/2" && ed.history.size()==2,"wrapped radical recomputes without losing the divisor");
+
+    std::vector<int> bars;
+    const int bar=int(numerator.size())+2;
+    for (const std::string prefix:{"4^","1/"}) {
+        bars={int(prefix.size())+bar};
+        const auto text=prefix+fraction;
+        check(letters(layout(text,false,32,&bars,true,160))==prefix+"("+fraction+")",
+              "linear fallback preserves a fraction used as exponent or divisor");
+    }
+    bars={bar};
+    check(letters(layout(fraction+"^2",false,32,&bars,true,160))=="("+fraction+")^2",
+          "linear fallback preserves a fraction used as power base");
+    bars.clear();
+    check(letters(layout("sqrt"+fraction,false,32,&bars,true,160))=="sqrt"+fraction,
+          "ordinary division keeps the root confined to the numerator on narrow screens");
+}
+
+void checks() {
+    wrapped_fraction_checks();
+    draft_checks();
+    radical_drag_checks();
+    range_checks();
+    shortcut_checks();
+    template_checks();
+    fraction_boundary_checks();
+    missed_history_checks();
+}
+}

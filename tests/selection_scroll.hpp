@@ -83,6 +83,15 @@ void selection_scroll_checks() {
           landscape.history_focus_delta(ed,wide.paper_height(),scroll)==0,
           "reversing a shifted arrow does not jump back to the first row");
 
+    route.dispatch("Shift+Left",true);
+    check(route.dispatch("SwitchEdge",true)==Update::reveal_edge && ed.history_focus_source()==0 &&
+          ed.selection->end()==1023,"an edge swap follows the first digit without resizing");
+    scroll+=landscape.history_focus_delta(ed,wide.paper_height(),scroll);
+    check(line.axis+line.math.rows.front().top+scroll==0 &&
+          route.dispatch("SwitchEdge",true)==Update::reveal_edge && ed.history_focus_source()==1022 &&
+          bottom+scroll+landscape.history_focus_delta(ed,wide.paper_height(),scroll)==wide.paper_height(),
+          "switching back reveals the last selected digit of the long answer");
+
     // Mark-based expressions, including a very tall single-axis formula.
     std::string fraction="12";
     for (int i=0;i<17;++i) fraction="("+fraction+")/(45)";

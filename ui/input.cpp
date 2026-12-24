@@ -13,6 +13,8 @@ InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool lay
     // routing any action that could edit a selection or repeat a submission.
     if (layout_unavailable)
         return action.empty() || action=="Approx" ? InputUpdate::none : InputUpdate::relayout;
+    if (action=="SwitchEdge" && (!physical || toolbar.open() || !editor.history_edge()))
+        return InputUpdate::none;
     if (action=="Approx" && !editor.can_approximate()) return InputUpdate::none;
     if (editor.busy()) {
         // Do not close a panel or reset its focus for a locked setting.
@@ -42,7 +44,7 @@ InputUpdate InputRouter::dispatch(std::string_view action,bool physical,bool lay
     }
     if (!action.empty()) {
         if (physical) {
-            if (editor.selection && (action=="Shift+Left" || action=="Shift+Right")) {
+            if (editor.selection && adjusts_history_edge(action)) {
                 const auto before=*editor.selection;
                 editor.press(std::string(action));
                 return edge_update(before,editor);

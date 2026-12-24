@@ -213,6 +213,10 @@ void submission_checks() {
             check(batch.blocks(pages,now,bar,"Up") && batch.blocks(pages,now,bar,"Up") &&
                   batch.blocks(pages,now,bar,confirm) && !batch.blocks(pages,now,bar,confirm),
                   "a missed history arrow blocks only the immediately queued confirmation");
+            check(batch.blocks(pages,now,bar,"Down") && batch.blocks(pages,now,bar,"Shift+Left") &&
+                  batch.blocks(pages,now,bar,"SwitchEdge") &&
+                  batch.blocks(pages,now,bar,"Shift+Right") && batch.blocks(pages,now,bar,confirm),
+                  "queued adjustments cannot let confirmation hit the draft");
             check(batch.blocks(pages,now,bar,"Down") && !batch.blocks(pages,now,bar,"8") &&
                   !batch.blocks(pages,now,bar,confirm),"an edit separates a stale arrow from submission");
             check(batch.blocks(pages,now,bar,"Up") &&

@@ -78,6 +78,7 @@ uint32_t epoch() { return __atomic_load_n(&refresh_epoch,__ATOMIC_RELAXED); }
 struct Rect { int x,y,w,h; };
 struct PageState {
     SelectionTools tools=SelectionTools::hidden;
+    std::optional<Editor::Edge> history_edge;
     bool initialized=false, enter_dimmed=false, angle_locked=false;
     bool undo_available=false, redo_available=false, approx_available=false;
     uint8_t modifiers=0;
@@ -418,7 +419,8 @@ void draw_tabs(bool adjusting) {
 const char* unit_name(Session::Angle angle) {
     return angle==Session::Angle::radians ? "RAD" : angle==Session::Angle::degrees ? "DEG" : "GRD";
 }
-void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked,SelectionTools tools) {
+void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked,SelectionTools tools,
+              std::optional<Editor::Edge> edge) {
     int h=view().bar(), cy=h/2, w=screen.width();
     screen.fillRect(0,0,w,h,0x243b48u);
     screen.fillRect(0,0,72,h,0x12232du);
@@ -433,6 +435,11 @@ void draw_bar(Session::Angle unit,bool approx_available,bool angle_locked,Select
     for (int i=0;i<4;++i) if (dock.modifiers & (1u<<i)) {
         label(screen,names[i],x,cy-8,2,accent);
         x+=int(std::strlen(names[i]))*12+12;
+    }
+    if (edge) {
+        const bool start=*edge==Editor::Edge::start;
+        label(screen,start ? "Moving Start" : "Moving End",560,cy-8,2,accent);
+        label(screen,start ? "Ctrl+Tab > End" : "Ctrl+Tab > Start",736,cy-8,2,dim);
     }
     if (tools!=SelectionTools::hidden) {
         const auto b=view().select_button();
@@ -515,9 +522,13 @@ bool present(const Session::Angle* snapshot=nullptr) {
         // exclusively from job launch until the completion signal.
         const auto unit=snapshot ? *snapshot : display_angle();
         const bool enabled=!toolbar.open() && !recovery.missing() && editor.can_approximate();
+        const auto edge=dock.attached && !toolbar.open() && !recovery.missing()
+                        ? editor.history_edge() : std::nullopt;
         if (!page.initialized || page.modifiers!=dock.modifiers || page.angle!=unit ||
-            page.approx_available!=enabled || page.angle_locked!=blocked.angle_locked || page.tools!=tools)
-            draw_bar(unit,enabled,blocked.angle_locked,tools);
+            page.approx_available!=enabled || page.angle_locked!=blocked.angle_locked ||
+            page.tools!=tools || page.history_edge!=edge)
+            draw_bar(unit,enabled,blocked.angle_locked,tools,edge);
+        page.history_edge=edge;
         page.angle_locked=blocked.angle_locked;
         page.approx_available=enabled;
         page.angle=unit;
@@ -744,7 +755,7 @@ static void poll_keyboard() {
         if (held) wait_release=true;
         // A poll can deliver several keys before present() runs.
         if (recovery.pending()) return;
-        if (!recovery.missing() && batch.blocks(page_ring,sampled_frame,toolbar,key)) return;
+        if (!recovery.missing() && batch.blocks(page_ring,sampled_frame,toolbar,key,editor.busy())) return;
         apply_update(router.dispatch(key,dock.attached,recovery.missing()));
         blink.restart(esp_timer_get_time());
     });
