@@ -659,6 +659,76 @@ void function_field_checks() {
     }
 }
 
+void nested_template_checks() {
+    // Both input paths have the same source spelling. Only Frac puts
+    // the denominator inside the radical.
+    for (bool prefix_first:{false,true}) {
+        Editor ed;
+        if (prefix_first) type(ed,"sqrt");
+        for (auto k:{"Frac","9","Next","4"}) ed.press(k);
+        if (!prefix_first) {
+            for (int i=0;i<4;++i) ed.press("Left");
+            type(ed,"sqrt");
+        }
+        const auto draft=ed.draft_layout();
+        check(ed.input=="sqrt(9)/(4)" && ed.fraction_bars==std::vector<int>{7} &&
+              draft.caret(6).y<draft.caret(10).y &&
+              std::any_of(draft.marks.begin(),draft.marks.end(),[](const Mark& m){return m.hook_left;}),
+              "typed sqrt covers both rows of the structured fraction");
+        tap_digit_end(ed,'4');
+        check(ed.cursor==10,"the denominator under the radical is touch editable");
+        ed.press("Next");
+        check(ed.cursor==11 && !draft.field_at(ed.cursor) && draft.move(ed.cursor,"Left")==10,
+              "Next leaves the shared radical boundary and Left returns to the denominator");
+        ed.press("Enter");
+        check(ed.result=="3/2" && ed.history.size()==1,"radical of a fraction evaluates exactly");
+        ed.press("Up"); ed.press("Up"); ed.press("Enter");
+        check(ed.input=="sqrt(9)/(4)" && ed.fraction_bars==std::vector<int>{7} &&
+              ed.history.size()==1,"recalling the radical restores its fraction inside the root");
+        ed.press("Enter");
+        check(ed.result=="3/2" && ed.history.size()==2,"recalculating the radical keeps the same value");
+    }
+    Editor nested;
+    nested.press("logBase"); type(nested,"sqrt");
+    for (auto k:{"Frac","4","Next","1","Next","Next"}) nested.press(k);
+    check(nested.cursor==4,"Next exits the radical fraction and then the enclosing log base");
+    nested.press("8"); nested.press("Enter");
+    check(nested.result=="3","a radical fraction can be the base of a logarithm");
+
+    Editor linear;
+    type(linear,"sqrt(9)/(4)");
+    check(linear.fraction_bars.empty(),"ordinary slash stays outside the radical");
+    linear.press("Enter");
+    check(linear.result=="3/4","linear division applies after the radical");
+    const auto sheet=compose(linear,720,592);
+    const auto& expression=row(sheet,RowKind::expression);
+    sheet.tap(linear,expression.x+2,expression.axis);
+    linear.press("Enter");
+    check(linear.input=="(sqrt(9))/(4)","touch recall groups only the radical in the numerator");
+    linear.press("Enter");
+    check(linear.result=="3/4" && linear.history.size()==2,"linear division keeps its value after recall");
+
+    Editor ed;
+    ed.press("logBase"); ed.press("Frac"); ed.press("Approx");
+    check(ed.error && ed.result=="Fill the numerator" && ed.cursor==6 && ed.history.empty(),
+          "a nested log base prompts for the numerator before the value on Approx");
+    ed.press("1"); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the denominator" && ed.cursor==10 && ed.history.empty(),
+          "the nested denominator is the next missing field");
+    ed.press("2"); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the value" && ed.cursor==4 && ed.history.empty(),
+          "finishing the nested base returns to the value without calculating");
+    for (auto k:{"Frac","1","Next","4","Enter"}) ed.press(k);
+    check(!ed.error && ed.result=="2" && ed.history.size()==1,
+          "a log with two fractions calculates just once after corrections");
+    ed.press("logBase"); ed.press("2"); ed.press("Power"); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the exponent" && ed.cursor==8,
+          "missing exponent in a nested base precedes the empty value");
+    ed.press("Clear"); ed.press("logBase"); ed.press("("); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the empty slot" && ed.cursor==6,
+          "an empty pair of parentheses in the base is also visited first");
+}
+
 void missing_field_checks() {
     for (const auto* submit:{"Enter","Approx"}) {
         Editor log;
@@ -1420,9 +1490,11 @@ void keyboard_handoff_checks() {
     A164Queue bus;
     openpicalc::tab5::A164 dock;
     int64_t now=0;
+    openpicalc::DisplayPages pages;
     auto poll=[&](int64_t elapsed) {
+        openpicalc::KeyboardBatch batch;
         dock.poll(now+=elapsed,bus,[&](const std::string& action) {
-            route.dispatch(action,dock.attached);
+            if (!batch.blocks(pages,0,bar,action)) route.dispatch(action,dock.attached);
         });
     };
     auto send=[&](std::initializer_list<uint8_t> events) {
@@ -1478,7 +1550,8 @@ void keyboard_handoff_checks() {
     }
     bus.addr=0;
     poll(250000);
-    check(dock.disconnect_pending() && dock.attached && selected(wide),
+    check(dock.disconnect_pending() && dock.attached && selected(wide) &&
+          openpicalc::guard_worksheet_press(wide,ed,bar,100,wide.bar()),
           "first failed poll marks an uncertain dock without changing the draft");
     bus.addr=0x6d;
     poll(80000);
@@ -1560,7 +1633,14 @@ void keyboard_handoff_checks() {
                last.begin<=448 && last.end==452 && line.axis+last.top+offset>=0 &&
                line.axis+last.bottom+offset<=height;
     };
-    auto detach=[&] { bus.addr=0; poll(250000); poll(80000); poll(80000); };
+    auto detach=[&] {
+        bus.addr=0;
+        poll(250000);
+        check(dock.disconnect_pending() && openpicalc::guard_worksheet_press(wide,ed,bar,x,y+wide.bar()) &&
+              !openpicalc::guard_worksheet_press(wide,ed,bar,x,wide.bar()-1),
+              "a pending unplug protects the selected history digits but leaves the header active");
+        poll(80000); poll(80000);
+    };
     auto attach=[&] { bus.addr=0x6d; poll(200000); poll(80000); };
     detach();
     check(!dock.attached && visible_tail(portrait),"selected tail survives unplug in portrait");
@@ -1577,6 +1657,19 @@ void keyboard_handoff_checks() {
     send({0xc0,0xa6,0x26,0x40}); // Ctrl+Y
     check(dock.attached && ed.input=="9376" && ed.cursor==4 && ed.history.size()==3 &&
           ed.history.back().answer.size()==452,"keyboard Redo restores the four digits and keeps both results");
+
+    pages.replace_worksheet(wide.paper());
+    send({0xbb,0x3b,0xbd,0x3d}); // Up, Enter
+    send({0xbb,0x3b,0xc0,0xbd,0x3d,0x40}); // Up, Ctrl+Enter
+    send({0xbb,0x3b,0x8d,0x0d}); // Up, Del
+    check(ed.input=="9376" && ed.history.size()==3 && !ed.selection,
+          "queued confirmations and delete after missed arrows leave 9376 untouched");
+    send({0x8d,0x0d});
+    check(ed.input=="937","a standalone delete in a later poll still edits the draft");
+    pages={};
+    send({0xbb,0x3b,0x8d,0x0d});
+    check(ed.input=="937" && ed.history.size()==2 && ed.history.back().answer=="1/3",
+          "Up and Del on a visible history item delete the pair and keep the draft");
 }
 
 void keyboard_dock_checks() {
@@ -1970,6 +2063,7 @@ int main() {
     }
     mixed_operand_checks();
     function_field_checks();
+    nested_template_checks();
     missing_field_checks();
     draft_space_checks();
     wrapping_checks();

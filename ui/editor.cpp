@@ -522,20 +522,23 @@ void Editor::insert_selection(const HistorySelection& selected) {
     insert_text(copy,0,bars,copy.size());
 }
 static const char* focus_missing_field(Editor& editor) {
-    auto blank=editor.input.find("()");
-    int first=blank==std::string::npos ? int(editor.input.size())+1 : int(blank+1);
-    const char* message=blank==std::string::npos ? nullptr : "Fill the empty slot";
-    for (const auto& field:editor.draft_layout().fields) {
-        if (field.begin==field.end && field.begin<=first) {
-            // In log(value,base) the base precedes the value on screen. If both are
-            // empty, keep the preceding field selected despite its larger text offset.
-            if (field.before>field.begin && field.before==first) continue;
-            first=field.begin;
-            message=field.missing;
+    // Slots are drawn in entry order, including every nested field of
+    // the base before the value of log(value,base).
+    const auto draft=editor.draft_layout();
+    for (const auto& mark:draft.marks) {
+        if (mark.kind!=Mark::slot) continue;
+        const int pos=mark.source;
+        const auto* field=draft.field_at(pos);
+        if (field && field->begin==field->end) {
+            editor.cursor=pos;
+            return field->missing;
+        }
+        if (pos>0 && pos<int(editor.input.size()) && editor.input[pos-1]=='(' && editor.input[pos]==')') {
+            editor.cursor=pos;
+            return "Fill the empty slot";
         }
     }
-    if (message) editor.cursor=first;
-    return message;
+    return nullptr;
 }
 
 // Both pointer confirmation and keyboard navigation use the same history focus.

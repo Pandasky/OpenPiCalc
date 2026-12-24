@@ -147,10 +147,14 @@ struct Typesetter {
             bool root=s.compare(i,5,"sqrt(")==0 && function_before(s,i+4)=="sqrt";
             int open=root ? i+4 : i;
             if ((root || s[i]=='(') && open<b) {
-                int end=close(open,b);
+                // A typed sqrt immediately before Frac shares its first '('
+                // with the numerator. Evaluation groups the entire fraction.
+                const auto* operand=root ? span_at(open,b) : nullptr;
+                int end=operand ? operand->end-1 : close(open,b);
                 if (end<b) {
                     if (root) {
-                        int child=parse(open+1,end,z);
+                        int child=operand ? make_fraction(open,operand->bar,operand->end,z)
+                                          : parse(open+1,end,z);
                         const auto& v=boxes[child];
                         parts.push_back(add({radical,i,end+1,z,v.w+18,v.up+5,v.down,{child}}));
                     } else if (!function_before(s,open).empty()) {
@@ -266,7 +270,7 @@ struct Typesetter {
     void place(int id,int x,int y) {
         const auto& v=boxes[id];
         if (v.kind==glyphs) {
-            if (v.a==v.b) view.marks.push_back({Mark::slot,x+2,y-v.up+3,v.w-4,v.scale-6,0,0});
+            if (v.a==v.b) view.marks.push_back({Mark::slot,x+2,y-v.up+3,v.w-4,v.scale-6,0,0,v.a});
             for (int i=v.a; i<v.b; ++i) {
                 stop(i,x,y,v.scale);
                 view.marks.push_back({s[i]=='*' ? Mark::dot : Mark::letter,
@@ -450,7 +454,9 @@ Stop Layout::caret(int offset) const {
 }
 const Field* Layout::field_at(int offset) const {
     for (auto it=fields.rbegin();it!=fields.rend();++it)
-        if (it->begin<=offset && offset<=it->end) return &*it;
+        // For sqrt followed directly by Frac, the end of the fraction is
+        // already outside the radical. Let the enclosing field handle it.
+        if (it->begin<=offset && offset<=it->end && offset!=it->after) return &*it;
     return nullptr;
 }
 int Layout::move(int offset,const std::string& key) const {

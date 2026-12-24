@@ -290,6 +290,18 @@ inline const char* check_catalog() {
     if (ed.error || ed.result!="1/3") return "log rational result";
     for (auto k:{"gcd","84","Next","30","Enter"}) ed.press(k);
     if (ed.error || ed.result!="6") return "gcd";
+
+    const auto rows=ed.history.size();
+    tap(portrait.tab(2)); number_key(2,4); // Functions, logBase
+    number_key(0,2); number_key(5,4); // sqrt, Enter
+    if (!ed.error || ed.result!="Fill the radicand" || ed.cursor!=10 ||
+        ed.history.size()!=rows) return "nested base radical";
+    number_key(3,0); number_key(5,4); // 4, Enter
+    if (!ed.error || ed.result!="Fill the value" || ed.cursor!=4 ||
+        ed.history.size()!=rows) return "nested base complete";
+    number_key(2,1); number_key(5,4); // 8, Enter
+    if (ed.error || ed.result!="3" || ed.history.size()!=rows+1 ||
+        ed.history.back().input!="log(8,sqrt(4))") return "nested base result";
     return nullptr;
 }
 

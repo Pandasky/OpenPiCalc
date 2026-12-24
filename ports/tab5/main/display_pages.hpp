@@ -17,6 +17,13 @@ struct BusyKeys {
     }
 };
 
+// A grip during a possible unplug can clear a selection, or confirm a
+// history item before the user presses Enter in portrait.
+inline bool guard_worksheet_press(const ui::Workspace& view,const ui::Editor& editor,
+                                  const ui::Toolbar& bar,int x,int y) {
+    return (editor.draft_selection || editor.selection) && !bar.open() && view.paper().contains(x,y);
+}
+
 // A fresh submission can wait briefly for its answer. Let the first new
 // edit through immediately without flashing the Enter key on a short job.
 class SubmissionFeedback {
@@ -156,5 +163,19 @@ private:
     bool started=false;
     bool retired[3]={};
     uint32_t retired_at[3]={}, submitted_at=0;
+};
+
+// If a history arrow targets an outgoing frame, don't apply its queued
+// Enter or Del to the draft. An edit or a new poll starts a fresh command.
+class KeyboardBatch {
+public:
+    bool blocks(const DisplayPages& pages,uint32_t epoch,const ui::Toolbar& bar,std::string_view key) {
+        const bool blocked=pages.blocks_command(epoch,bar,key);
+        const bool wrong_target=missed_arrow && (key=="Enter" || key=="Approx" || key=="Del");
+        missed_arrow=blocked && bar.navigates_history(key);
+        return blocked || wrong_target;
+    }
+private:
+    bool missed_arrow=false;
 };
 }

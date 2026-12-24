@@ -208,6 +208,17 @@ void submission_checks() {
         };
         check(pages.blocks_command(now,bar,"Up") && pages.blocks_command(now,bar,"Down") &&
               !pages.blocks_command(now,bar,"7"),"stale history cannot replace a draft via keyboard arrows");
+        for (auto confirm:{"Enter","Approx"}) {
+            openpicalc::KeyboardBatch batch;
+            check(batch.blocks(pages,now,bar,"Up") && batch.blocks(pages,now,bar,"Up") &&
+                  batch.blocks(pages,now,bar,confirm) && !batch.blocks(pages,now,bar,confirm),
+                  "a missed history arrow blocks only the immediately queued confirmation");
+            check(batch.blocks(pages,now,bar,"Down") && !batch.blocks(pages,now,bar,"8") &&
+                  !batch.blocks(pages,now,bar,confirm),"an edit separates a stale arrow from submission");
+            check(batch.blocks(pages,now,bar,"Up") &&
+                  !openpicalc::KeyboardBatch{}.blocks(pages,now,bar,confirm),
+                  "a new keyboard poll accepts a standalone submission");
+        }
         check(tap()==Update::none && ed.input=="7" && !ed.error,
               "a tap on the old worksheet cannot recall the unseen failed expression");
         pages.submit(2,++now);
@@ -217,6 +228,9 @@ void submission_checks() {
         ++now;
         check(!pages.blocks_command(now,bar,"Up") && !pages.blocks_command(now,bar,"Down"),
               "arrows resume after the updated worksheet reaches the display");
+        openpicalc::KeyboardBatch fresh;
+        check(!fresh.blocks(pages,now,bar,"Up") && !fresh.blocks(pages,now,bar,"Enter"),
+              "a visible history row accepts an arrow and Enter in the same poll");
         check(tap()==Update::relayout && ed.input=="0/0" && ed.error,
               "a fresh tap after scanout can recall the failed expression");
         ed.press("Undo");
