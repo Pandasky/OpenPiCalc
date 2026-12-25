@@ -178,6 +178,55 @@ void range_checks() {
     }
 }
 
+void held_shortcut_checks() {
+    for (uint8_t key:{0xb9,0x98}) {
+        const auto up=uint8_t(key&127);
+        for (bool split:{false,true}) for (bool ctrl_first:{false,true}) {
+            Calculator c;
+            if (split) {
+                c.send({0xc0,key});
+                c.send({key});
+            } else c.send({0xc0,key,key});
+            if (ctrl_first) c.send({0x40,key,up});
+            else c.send({up,0x40});
+            auto& ed=c.ed;
+            if (key==0xb9) {
+                check(c.bar.panel==Toolbar::Panel::catalog && c.bar.page==0 &&
+                      c.bar.focus==1 && ed.input.empty(),
+                      "held Ctrl+K opens the catalog once without a stray search");
+                c.press(0xb5); c.press(0xbd);
+                check(ed.input=="factor()" && ed.cursor==7 && ed.history.empty() && !c.bar.open(),
+                      "F Enter inserts factor after repeated K packets without submitting f");
+                c.chord(0xc0,key);
+                check(c.bar.open(),"a new Ctrl+K after key-up opens the catalog again");
+            } else {
+                check(ed.input=="()/()" && ed.cursor==1 && ed.fraction_bars==std::vector<int>{2},
+                      "held Ctrl+star inserts exactly one empty fraction");
+                c.press(0x89); c.press(0xa0); c.press(0x85); c.press(0xbd);
+                check(ed.result=="9/5" && ed.history.size()==1,
+                      "a fraction after repeated star packets computes exactly once");
+                c.chord(0xc0,key);
+                check(ed.input=="()/()","a new Ctrl+star after key-up opens a new fraction");
+            }
+        }
+        // Unplug with no key-up, then type the same key normally after docking.
+        Calculator c;
+        c.send({0xc0,key});
+        c.bus.addr=0;
+        c.now+=250000;
+        for (int i=0;i<3;++i) c.send({});
+        check(!c.dock.attached && !c.dock.modifiers,"unplug resets held shortcut modifiers");
+        c.bus.addr=c.dock.address;
+        c.now+=200000;
+        c.send({}); c.send({});
+        c.press(0x80);
+        c.ed.press("Clear");
+        c.send({key,key,up});
+        check(c.dock.attached && c.ed.input==(key==0xb9 ? "kk" : "**"),
+              "ordinary K and star still repeat after docking without key-up");
+    }
+}
+
 void shortcut_checks() {
     Calculator c;
     auto& ed=c.ed;
@@ -370,6 +419,7 @@ void checks() {
     radical_drag_checks();
     range_checks();
     shortcut_checks();
+    held_shortcut_checks();
     template_checks();
     fraction_boundary_checks();
     missed_history_checks();

@@ -7,11 +7,34 @@ import time
 
 import serial
 
+
+def continuity_status(line):
+    # Only read counters after the final worksheet field. Math can contain
+    # brackets and text resembling protocol fields, and must never be printed.
+    header = re.match(r"M2 (720x1280|1280x720) touch=attached taps=(\d+) page=\[", line)
+    _, marker, suffix = line.rpartition("] history=")
+    rows = re.match(r"(\d+) latest=\w+ pages=3 refresh=(\d+) frames=(\d+) ", suffix)
+    keyboard = re.search(r" keyboard=(A164|touch) angle=\w+ ", suffix)
+    if not (header and marker and rows and keyboard and suffix.endswith(" timing=1")):
+        raise SystemExit("Incomplete M2 counters")
+    if (header[1] == "720x1280") != (keyboard[1] == "touch"):
+        raise SystemExit("Inconsistent keyboard mode")
+    boot = re.search(r" boot_tag=([0-9a-f]{8}) uptime_ms=(\d+) reset_reason=(\d+) ", suffix)
+    if not boot and " boot_tag=" in suffix:
+        raise SystemExit("Incomplete boot counters")
+    return (f"keyboard={keyboard[1]} history={rows[1]} taps={header[2]} "
+            f"refresh={rows[2]} frames={rows[3]} " +
+            (f"boot_tag={boot[1]} uptime_ms={boot[2]} reset_reason={boot[3]}" if boot
+             else "boot_tag=unavailable"))
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("port")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="Show changes while the user taps the device")
+mode.add_argument("--continuity", type=int, metavar="SECONDS",
+                  help="Read only :ui and print counters without draft or answer text")
 mode.add_argument("--caret-test", action="store_true",
                   help="Observe four idle caret transitions with the insertion point in view")
 mode.add_argument("--prepare-history", action="store_true",
@@ -27,6 +50,8 @@ mode.add_argument("--memory-report", type=Path, metavar="FILE",
 args = parser.parse_args()
 if args.watch < 0:
     parser.error("--watch must be nonnegative")
+if args.continuity is not None and args.continuity < 1:
+    parser.error("--continuity needs a positive duration")
 device = serial.Serial(baudrate=115200, timeout=0.25, write_timeout=3)
 device.port = args.port
 device.dtr = device.rts = False
@@ -169,7 +194,8 @@ with device:
             if line.startswith("ERROR"):
                 raise SystemExit(1)
         raise SystemExit("No scroll benchmark result received")
-    deadline = time.monotonic() + (args.watch or 12)
+    started = time.monotonic()
+    deadline = started + (args.continuity or args.watch or 12)
     next_poll = 0
     last_status = None
     while time.monotonic() < deadline:
@@ -177,6 +203,11 @@ with device:
             device.write(b":ui\n")
             next_poll = time.monotonic() + 0.5
         line = device.readline().decode(errors="replace").strip()
+        if args.continuity:
+            if line.startswith("M2 "):
+                last_status = continuity_status(line)
+                print(f"{time.monotonic()-started:.1f}s {last_status}", flush=True)
+            continue
         if line and line != last_status:
             print(line, flush=True)
         if line.startswith("M2 "):

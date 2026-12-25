@@ -18,6 +18,8 @@
 #include <M5GFX.h>
 #include <lgfx/v1/platforms/esp32p4/Panel_DSI.hpp>
 #include "esp_lcd_panel_ops.h"
+#include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -621,15 +623,20 @@ bool touch_begin() {
 }
 void touch_status(bool ready) {
     if (!ready) { puts("M2 display unavailable"); return; }
+    // A transient marker for this run, independent of the board's identity.
+    static const unsigned boot_tag=esp_random();
     printf("M2 %dx%d touch=%s taps=%u page=[%s] input=[%s] result=[%s] history=%u latest=%s pages=3 refresh=%u frames=%u scroll=%d pan=0 "
-           "cursor=%d draft_anchor=%d dock_pending=%d draft_guards=%u history_guards=%u render_us=%lld caret=%s paints=%u "
+           "cursor=%d draft_anchor=%d dock_pending=%d draft_guards=%u history_guards=%u "
+           "boot_tag=%08x uptime_ms=%lld reset_reason=%d render_us=%lld caret=%s paints=%u "
            "calc_busy=%d status_panel=%s status_busy_count=%u keyboard=%s angle=%s digit_timing=1 delivery=1 sampling=1 history_setup=1 timing=1\n",int(screen.width()),
            int(screen.height()),screen.touch() ? "attached" : "missing",taps,
            Keyboard::tab_label(keys.page()),
            editor.input.c_str(),editor.result.c_str(),unsigned(editor.history.size()),
            editor.latest_large ? "large" : "compact",unsigned(epoch()),frames,scroll,
            editor.cursor,editor.draft_selection ? editor.draft_selection->anchor : -1,
-           int(dock.disconnect_pending()),draft_guards,history_guards,static_cast<long long>(last_render_us),
+           int(dock.disconnect_pending()),draft_guards,history_guards,
+           boot_tag,static_cast<long long>(esp_timer_get_time()/1000),int(esp_reset_reason()),
+           static_cast<long long>(last_render_us),
            caret_in_view ? (submitted_caret_on ? "on" : "off") : "hidden",paints,
            int(calculation.busy()),status_panel.state(),status_panel.busy_visits(),
            dock.attached ? "A164" : "touch",unit_name(display_angle()));

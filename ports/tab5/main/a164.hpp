@@ -57,7 +57,7 @@ struct A164 {
         next_poll=us+10000;
     }
 private:
-    bool enter_held=false, switch_held=false;
+    bool enter_held=false, switch_held=false, catalog_held=false, fraction_held=false;
     int64_t next_poll=0, next_identity=0;
     unsigned hits=0,misses=0;
     void miss(int64_t us) {
@@ -67,7 +67,7 @@ private:
             attached=false;
             misses=0;
             modifiers=0;
-            enter_held=switch_held=false;
+            enter_held=switch_held=catalog_held=fraction_held=false;
         }
         next_poll=us+(attached ? 80000 : 200000);
     }
@@ -87,17 +87,22 @@ private:
             if (down && enter_held) return {};
             enter_held=down;
         }
-        // Releasing Ctrl first must not turn a repeated Ctrl+Tab into Next.
+        // Latch only the shortcuts. A repeated down after Ctrl comes up
+        // must not advance a field, search the catalog or type a star.
         if (raw==0x20) switch_held=false;
-        if (!down || (modifiers&alt) || (raw==0xa0 && switch_held)) return {};
+        if (raw==0x39) catalog_held=false;
+        if (raw==0x18) fraction_held=false;
+        if (!down || (modifiers&alt)) return {};
+        if ((raw==0xa0 && switch_held) || (raw==0xb9 && catalog_held) ||
+            (raw==0x98 && fraction_held)) return {};
         const bool shift=modifiers&aa, layer=modifiers&sym;
         if (modifiers&ctrl) {
             if (raw==0xa0) { switch_held=true; return "SwitchEdge"; } // Tab
             if (raw==0xc2) return "Undo"; // Z
             if (raw==0xa6) return "Redo"; // Y
             if (raw==0x8d || raw==0xad) return "Clear";
-            if (raw==0x98) return "Frac";
-            if (raw==0xb9) return "Catalog"; // Ctrl+K
+            if (raw==0x98) { fraction_held=true; return "Frac"; }
+            if (raw==0xb9) { catalog_held=true; return "Catalog"; } // K
             if (raw==0xbd) return "Approx"; // Ctrl+Enter
             return {};
         }

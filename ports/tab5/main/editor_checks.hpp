@@ -113,8 +113,13 @@ inline const char* check_input_modes() {
         ed.history.size()!=3 || ed.result!="1/2" || ed.history.back().approximate)
         return "Enter after Ctrl release";
     event(0x3d);
-    event(0xc0); press(0xb9); event(0x40); // Ctrl+K
-    if (menu.panel!=Toolbar::Panel::catalog) return "Ctrl+K";
+    auto held_shortcut=[&](uint8_t key) {
+        event(0xc0); event(key); event(key);
+        event(0x40); event(key); event(key&0x7f); // Release Ctrl first.
+    };
+    held_shortcut(0xb9);
+    if (menu.panel!=Toolbar::Panel::catalog || menu.page!=0 || menu.focus!=1)
+        return "held Ctrl+K";
     press(0xba); press(0xcb); press(0xcb); // L, down twice
     event(0xbd);
     if (menu.open() || ed.input!="log()" || ed.cursor!=4 ||
@@ -125,6 +130,11 @@ inline const char* check_input_modes() {
 
     // Keep using the simulated dock. No further submissions are needed.
     const auto rows=ed.history.size();
+    held_shortcut(0x98);
+    if (ed.input!="()/()" || ed.cursor!=1 || ed.fraction_bars.size()!=1)
+        return "held Ctrl+star";
+    undo();
+    if (!ed.input.empty() || ed.history.size()!=rows) return "undo shortcut";
     for (auto raw:{0x81,0x82,0x8c,0x83,0x84}) press(raw); // 12+34
     event(0xb1); press(0xca); press(0xca); event(0x31); // Hold Aa for two Left presses.
     auto selected34=[&] {

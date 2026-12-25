@@ -1481,7 +1481,7 @@ struct A164Queue {
     bool normal() { ++writes; mode=0; return true; }
 };
 
-void keyboard_handoff_checks() {
+void keyboard_handoff_checks(bool reverse) {
     const Workspace portrait{720,1280,false}, wide{1280,720,true};
     Editor ed;
     Keyboard keys;
@@ -1582,6 +1582,15 @@ void keyboard_handoff_checks() {
     check(ed.history.size()==1 && ed.history.back().input=="12+8" && ed.result=="20",
           "the completed handoff submits one calculation");
 
+    // Keep a mixed worksheet, including two independent entries with the
+    // same answer. Check the actual expressions and fraction metadata too.
+    type(ed,"sqrt");
+    for (auto key:{"Frac","9","Next","4","Enter","Up","Up","Enter","Enter"}) ed.press(key);
+    type(ed,"12+34+56");
+    ed.press("Enter");
+    check(ed.history.size()==4 && ed.history[1].answer=="3/2" && ed.history[2].answer=="3/2" &&
+          ed.history[3].answer=="102","recalculated fractions and a sum stay on the worksheet");
+
     // Ctrl+* inserts a structured fraction. Tab into its denominator, then
     // choose logBase using Ctrl+K, L, Down three times and Enter.
     send({0xc0,0x98,0x18,0x40,0x81,0x01,0xa0,0x20});
@@ -1592,44 +1601,54 @@ void keyboard_handoff_checks() {
     check(bar.panel==Toolbar::Panel::catalog && bar.command("Enter")=="logBase" &&
           ed.input=="(1)/()" && ed.cursor==5,"catalog navigation leaves the open fraction untouched");
     send({0xbd,0x3d});
-    check(!bar.open() && ed.input=="(1)/(log(,))" && ed.cursor==10 && ed.history.size()==1,
+    check(!bar.open() && ed.input=="(1)/(log(,))" && ed.cursor==10 && ed.history.size()==4,
           "the logBase shortcut opens the base without submitting the fraction");
     send({0x82,0x02,0xa0,0x20}); // 2, Tab
-    check(ed.input=="(1)/(log(,2))" && ed.cursor==9 && ed.history.size()==1,
+    check(ed.input=="(1)/(log(,2))" && ed.cursor==9 && ed.history.size()==4,
           "Tab moves from the base into the empty argument in the denominator");
     send({0x88,0x08}); // 8
-    check(ed.input=="(1)/(log(8,2))" && ed.cursor==10 && ed.history.size()==1,
+    check(ed.input=="(1)/(log(8,2))" && ed.cursor==10 && ed.history.size()==4,
           "the argument stays inside the denominator until submission");
     send({0xbd,0x3d});
-    check(ed.history.size()==2 && ed.input.empty() && ed.result=="1/3",
+    check(ed.history.size()==5 && ed.input.empty() && ed.result=="1/3",
           "a nested keyboard fraction evaluates exactly on the final Enter");
 
-    // Continue on the same worksheet. Select the tail from right to left,
-    // so the active end is the first digit of the range after every reflow.
+    // Continue with a sixth calculation, then select its tail in either direction.
     send({0x82,0x02,0x96,0x16,0x81,0x01,0x85,0x05}); // 2 ^ 1 5
     send({0x8a,0x0a,0x8a,0x0a,0xbd,0x3d}); // 0 0 Enter
-    check(ed.history.size()==3 && ed.history[1].answer=="1/3" && ed.result.size()==452 &&
+    check(ed.history.size()==6 && ed.history[4].answer=="1/3" && ed.result.size()==452 &&
           ed.result.substr(448)=="9376","keyboard power follows the nested fraction in one session");
     const auto page=compose(ed,wide.width,wide.paper_height());
-    const auto& answer=row(page,RowKind::answer,2);
+    const auto original=ed.history;
+    auto intact=[&] {
+        return ed.history.size()==original.size() &&
+            std::equal(original.begin(),original.end(),ed.history.begin(),[](const auto& a,const auto& b) {
+                return a.input==b.input && a.answer==b.answer && a.fraction_bars==b.fraction_bars &&
+                       a.approximate==b.approximate;
+            });
+    };
+    const auto& answer=row(page,RowKind::answer,5);
     check(answer.math.plain_size>0 && !answer.math.rows.empty() && answer.math.rows.back().begin<=448 &&
           answer.math.rows.back().end==452,"the final landscape row contains all four target digits");
     const auto& tail=answer.math.rows.back();
     const int step=(6*answer.math.plain_size+4)/8;
     const int x=answer.x+tail.x+tail.width-step/2, y=answer.axis+(tail.top+tail.bottom)/2;
-    check(route.tap(page,x,y)==InputUpdate::repaint && answer.select_range(ed,x,y,x-3*step,y) &&
-          ed.selection && ed.selection->anchor==452 && ed.selection->focus==448,
-          "reverse drag selects only 9376 with the first digit active");
+    const int start=reverse ? x : x-3*step, end=reverse ? x-3*step : x;
+    check(route.tap(page,start,y)==InputUpdate::repaint && answer.select_range(ed,start,y,end,y) &&
+          ed.selection && ed.selection->anchor==(reverse ? 452 : 448) &&
+          ed.selection->focus==(reverse ? 448 : 452) && intact(),
+          "drag selects only 9376 without changing any of the six entries");
 
     int offset=0;
     auto visible_tail=[&](Workspace view) {
         const auto paper=vertical_sheet(ed,view.width,view.paper_height());
         const int height=view.paper_height();
         offset=paper.reveal_selection(ed,height,offset);
-        const auto& line=row(paper,RowKind::answer,2);
+        const auto& line=row(paper,RowKind::answer,5);
         if (line.math.rows.empty()) return false;
         const auto& last=line.math.rows.back();
-        return line.selected(ed) && ed.history_focus_source()==448 && ed.selection->end()==452 &&
+        return intact() && line.selected(ed) && ed.history_focus_source()==(reverse ? 448 : 451) &&
+               ed.selection->begin()==448 && ed.selection->end()==452 &&
                last.begin<=448 && last.end==452 && line.axis+last.top+offset>=0 &&
                line.axis+last.bottom+offset<=height;
     };
@@ -1645,30 +1664,30 @@ void keyboard_handoff_checks() {
     detach();
     check(!dock.attached && visible_tail(portrait),"selected tail survives unplug in portrait");
     attach();
-    check(dock.attached && visible_tail(wide),"reattaching preserves the reverse range");
+    check(dock.attached && visible_tail(wide),"reattaching preserves the range and its direction");
     detach();
     check(!dock.attached && visible_tail(portrait),"a second rotation keeps the selected tail visible");
     check(tap(portrait.key(5,4,keys.columns()))==InputUpdate::relayout && !ed.selection &&
-          ed.input=="9376" && ed.cursor==4 && ed.history.size()==3,
+          ed.input=="9376" && ed.cursor==4 && intact(),
           "touch Enter recalls the four digits without another calculation");
     check(tap(portrait.tab(3))==InputUpdate::relayout && ed.input.empty() && ed.can_redo() &&
-          ed.history.size()==3,"touch Undo removes only the recalled digits");
+          intact(),"touch Undo removes only the recalled digits");
     attach();
     send({0xc0,0xa6,0x26,0x40}); // Ctrl+Y
-    check(dock.attached && ed.input=="9376" && ed.cursor==4 && ed.history.size()==3 &&
-          ed.history.back().answer.size()==452,"keyboard Redo restores the four digits and keeps both results");
+    check(dock.attached && ed.input=="9376" && ed.cursor==4 && intact(),
+          "keyboard Redo restores 9376 with all six expressions and answers intact");
 
     pages.replace_worksheet(wide.paper());
     send({0xbb,0x3b,0xbd,0x3d}); // Up, Enter
     send({0xbb,0x3b,0xc0,0xbd,0x3d,0x40}); // Up, Ctrl+Enter
     send({0xbb,0x3b,0x8d,0x0d}); // Up, Del
-    check(ed.input=="9376" && ed.history.size()==3 && !ed.selection,
+    check(ed.input=="9376" && intact() && !ed.selection,
           "queued confirmations and delete after missed arrows leave 9376 untouched");
     send({0x8d,0x0d});
     check(ed.input=="937","a standalone delete in a later poll still edits the draft");
     pages={};
     send({0xbb,0x3b,0x8d,0x0d});
-    check(ed.input=="937" && ed.history.size()==2 && ed.history.back().answer=="1/3",
+    check(ed.input=="937" && ed.history.size()==5 && ed.history.back().answer=="1/3",
           "Up and Del on a visible history item delete the pair and keep the draft");
 }
 
@@ -1721,9 +1740,9 @@ void keyboard_dock_checks() {
     bus.version=1; bus.mode=7; tick(400000);
     bus.mode=1; tick(600000); tick(679999);
     check(!device.attached && !bus.writes,"wrong identity, invalid mode or a single hit leaves touch available");
-    bus.events={0xc0,0xb9,0x40,0xb5,0xbd,0x3d}; // Ctrl+K, release Ctrl, F, Enter, release Enter
+    bus.events={0xc0,0xb9,0x40,0x39,0xb5,0x35,0xbd,0x3d}; // Ctrl+K, release Ctrl first, F, Enter
     tick(680000);
-    check(device.attached && bus.writes==1 && bus.events.size()==6,
+    check(device.attached && bus.writes==1 && bus.events.size()==8,
           "confirm and read back Normal before draining first physical key");
     tick(690000);
     check(!bar.open() && ed.input=="factor()" && ed.cursor==7 && ed.history.empty(),
@@ -2030,7 +2049,7 @@ int main() {
     approximation_checks();
     input_routing_checks();
     keyboard_dock_checks();
-    keyboard_handoff_checks();
+    for (bool reverse:{false,true}) keyboard_handoff_checks(reverse);
     polynomial_checks();
     check(!openpicalc::diagnostics::check_draft_operators(),"draft arithmetic operators have no empty slot");
     const auto product_issue=openpicalc::diagnostics::check_product_recall();
