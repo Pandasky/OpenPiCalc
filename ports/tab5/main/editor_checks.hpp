@@ -162,9 +162,9 @@ inline const char* check_input_modes() {
     bus.wired=true;
     tick(now+=200000); tick(now+=80000);
     if (!device.attached || !selected34() || ed.cursor!=3) return "reattach selection";
-    event(0xc0); press(0xa6); event(0x40); // Ctrl+Y
+    held_shortcut(0xa6); // Ctrl+Y
     if (ed.input!="12+9" || ed.cursor!=4 || ed.draft_selection) return "reattach redo";
-    undo();
+    held_shortcut(0xc2); // Ctrl+Z
     if (!selected34() || ed.cursor!=3 || ed.history.size()!=rows) return "reattach undo";
     press(0x8d); // Del
     if (ed.input!="12+" || ed.cursor!=3 || ed.draft_selection || ed.history.size()!=rows)
@@ -324,6 +324,11 @@ inline const char* check_catalog() {
     number_key(2,1); number_key(5,4); // 8, Enter
     if (ed.error || ed.result!="3" || ed.history.size()!=rows+1 ||
         ed.history.back().input!="log(8,sqrt(4))") return "nested base result";
+
+    for (auto key:{"1","e","2","sqrt","9","Next","+","1"}) ed.press(key);
+    if (ed.input!="1e2sqrt(9)+1" || ed.cursor!=12) return "coefficient field exit";
+    ed.press("Enter");
+    if (ed.error || ed.result!="301.0") return "coefficient result";
     return nullptr;
 }
 

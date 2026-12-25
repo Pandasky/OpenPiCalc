@@ -227,6 +227,99 @@ void held_shortcut_checks() {
     }
 }
 
+void undo_packet_checks() {
+    for (bool redo:{false,true}) for (bool split:{false,true}) for (bool ctrl_first:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        type(ed,"12+34");
+        if (redo) { c.chord(0xc0,0xc2); c.chord(0xc0,0xc2); }
+        const uint8_t key=redo ? 0xa6 : 0xc2, up=key&127;
+        if (split) { c.send({0xc0,key}); c.send({key}); }
+        else c.send({0xc0,key,key});
+        if (ctrl_first) c.send({0x40,key,up});
+        else c.send({up,0x40});
+        check(ed.input=="12+3" && ed.cursor==4 && ed.can_redo() && ed.history.empty(),
+              "one held undo or redo changes exactly one digit with no stray letter");
+        c.tap(tall.tab(4));
+        check(ed.input=="12+34" && !ed.can_redo(),"touch redo survives a held keyboard shortcut");
+        c.send({key,key,up});
+        check(ed.input==(redo ? "12+34yy" : "12+34zz"),"released shortcuts allow ordinary letter repeats");
+    }
+    Calculator c;
+    c.press(0x87); c.press(0xbd); c.press(0xbb); c.press(0x8d);
+    c.send({0xc0,0xc2,0x40,0xc2,0x42});
+    check(c.ed.history.size()==1 && c.ed.history.back().answer=="7" && c.ed.input.empty() &&
+          c.ed.can_redo(),"repeated Z restores the deleted pair with no draft");
+    c.send({0xc0,0xa6,0x40,0xa6,0x26});
+    check(c.ed.history.empty() && c.ed.input.empty(),"repeated Y redoes the deletion with no draft");
+}
+
+void coefficient_checks() {
+    for (bool physical:{false,true}) for (bool log:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        auto key=[&](int r,int col) { c.tap(tall.key(r,col,c.keys.columns())); };
+        if (physical) {
+            c.press(0x81); c.press(0xa3); c.press(0x82); // 1e2
+            c.chord(0xc0,0xb9);
+            c.press(log ? 0xba : 0xb3); // L or S
+            for (int i=0;i<(log ? 3 : 2);++i) c.press(0xcb);
+            c.press(0xbd);
+        } else {
+            key(4,0); c.tap(tall.tab(1)); key(0,4); c.tap(tall.tab(0)); key(4,1);
+            if (log) { c.tap(tall.tab(2)); key(2,4); }
+            else key(0,2);
+        }
+        check(ed.input==(log ? "1e2log(,)" : "1e2sqrt()") && ed.cursor==8 && ed.history.empty(),
+              "a scientific coefficient keeps the first template field editable");
+        c.enter(physical);
+        check(ed.error && ed.cursor==8 && ed.result==(log ? "Fill the base or press Next" : "Fill the radicand"),
+              "incomplete template after a coefficient keeps its correct first field");
+        if (log) {
+            if (physical) { c.press(0x82); c.press(0xa0); }
+            else { key(4,1); key(0,4); }
+            check(ed.input=="1e2log(,2)" && ed.cursor==7,"Next leaves the base for the argument");
+        }
+        if (physical) { c.press(log ? 0x88 : 0x89); c.press(0xa0); c.press(0x8c); c.press(0x81); }
+        else { key(2,log ? 1 : 2); key(0,4); key(5,3); key(4,0); }
+        check(ed.input==(log ? "1e2log(8,2)+1" : "1e2sqrt(9)+1") && ed.cursor==int(ed.input.size()),
+              "Next after the last field puts addition on the baseline");
+        c.enter(physical);
+        check(!ed.error && ed.result=="301.0" && ed.history.size()==1,
+              "scientific coefficient and template evaluate to 301");
+        c.select_original(physical);
+        c.enter(physical);
+        check(ed.input==(log ? "1e2*log(8,2)+1" : "1e2*sqrt(9)+1") && ed.history.size()==1,
+              "recall makes coefficient multiplication explicit without evaluating");
+        c.enter(physical);
+        check(ed.result=="301.0" && ed.history.size()==2,"coefficient survives recall and resubmission");
+    }
+    int cases=0;
+    for (std::string prefix:{"1E2","1e+2","1.2e3","1.2E-3","1.e2",".12e3","100","x+1e2"}) {
+        for (const auto& fn:functions) {
+            Editor ed;
+            type(ed,prefix);
+            ed.press(fn.action);
+            const bool base=std::string_view(fn.action)=="logBase";
+            bool valid=ed.draft_layout().fields.size()==(base || fn.binary ? 2u : 1u);
+            ed.press("Del");
+            valid&=ed.input==prefix && ed.cursor==int(prefix.size());
+            ed.press("Undo");
+            ed.press("2"); ed.press("Next");
+            if (base || fn.binary) { ed.press("8"); ed.press("Next"); }
+            const auto call=base ? std::string("log(8,2)") : std::string(fn.action)+(fn.binary ? "(2,8)" : "(2)");
+            if (!valid || ed.input!=prefix+call || ed.cursor!=int(ed.input.size())) {
+                std::cerr<<"prefix="<<prefix<<" action="<<fn.action<<" draft="<<ed.input<<'\n';
+                check(false,"enter, delete, undo and exit a template after a coefficient");
+            }
+            ++cases;
+        }
+    }
+    check(cases==192,"all catalog templates preserve fields and navigation after eight coefficients");
+    for (std::string name:{"x1e2sqrt","e2sqrt","_1E2log","x1e2diff","y2log"})
+        check(function_before(name,int(name.size())).empty(),"an identifier containing digits stays whole");
+}
+
 void shortcut_checks() {
     Calculator c;
     auto& ed=c.ed;
@@ -420,6 +513,8 @@ void checks() {
     range_checks();
     shortcut_checks();
     held_shortcut_checks();
+    undo_packet_checks();
+    coefficient_checks();
     template_checks();
     fraction_boundary_checks();
     missed_history_checks();

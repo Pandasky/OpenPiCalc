@@ -133,11 +133,15 @@ bool backspace_template(std::string& text,int& cursor,const std::vector<int>& ba
 }
 }
 std::string_view function_before(std::string_view text,int open) {
-    int i=open;
-    while (i>0 && (std::isalnum(static_cast<unsigned char>(text[i-1])) || text[i-1]=='_')) --i;
-    // A numeric coefficient can precede a template before Enter expands it.
-    while (i<open && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
-    auto name=text.substr(i,open-i);
+    // Use the same token boundaries as submission. A coefficient like 1e2
+    // ends before sqrt, but x1e2sqrt is one identifier.
+    const auto prefix=text.substr(0,open);
+    size_t start=0;
+    for (size_t end=0;end<prefix.size();) {
+        start=end;
+        end=math_token_end(prefix,start);
+    }
+    const auto name=prefix.substr(start);
     return function_named(name) ? name : std::string_view{};
 }
 

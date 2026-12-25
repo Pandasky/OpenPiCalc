@@ -178,7 +178,7 @@ A164 用 ↑ 两次选中刚提交的原式，按两次 Aa+←，高亮应保留
 
 A164 由 Tab5 平台层读取 Ext.Port1，使用外部 I²C 0，SDA G0、SCL G1，默认地址 `0x6D`。每 200 ms 探测一次，间隔至少 80 ms 两次检查地址寄存器、固件版本及模式，必要时选择 Normal 模式并读回，再检查队列长度。连接后每次最多读 8 个事件。连续 3 次通信失败才恢复触屏，失败后间隔 80 ms 重试。检测靠寄存器特征，使用自定义地址的键盘不会被识别。[官方 A164 引脚与地址](https://docs.m5stack.com/zh_CN/tab5/Tab5_Keyboard) · [官方寄存器](https://github.com/m5stack/M5Unit-KEYBOARD/blob/main/src/unit/unit_Tab5Keyboard.hpp) · [按键矩阵](https://github.com/m5stack/M5Unit-KEYBOARD/blob/main/src/unit/unit_Tab5Keyboard.cpp)
 
-A164 上用 ↑↓ 选历史，Aa+←/→ 调整局部选区，Esc 取消，Enter 确认。Tab 前进到下一格，Ctrl+Del 清空，Ctrl+Z / Ctrl+Y 撤销与重做。Sym 加星号键输入普通除号，Ctrl 加星号键插入分式模板，Sym 加句点键输入逗号。已实测 ↑、Aa+← 和 Enter。其余组合键待实测。
+A164 上用 ↑↓ 选历史，Aa+←/→ 调整局部选区，Esc 取消，Enter 确认。Tab 前进到下一格，Ctrl+Del 清空，Ctrl+Z / Ctrl+Y 撤销与重做，按住一次只执行一步。Sym 加星号键输入普通除号，Ctrl 加星号键插入分式模板，Sym 加句点键输入逗号。已实测 ↑、Aa+← 和 Enter。其余组合键待实测。
 
 ### 工作表和草稿
 

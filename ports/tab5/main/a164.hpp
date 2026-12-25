@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bitset>
 #include <cstdint>
 #include <string>
 
@@ -57,7 +58,7 @@ struct A164 {
         next_poll=us+10000;
     }
 private:
-    bool enter_held=false, switch_held=false, catalog_held=false, fraction_held=false;
+    std::bitset<128> held; // Physical key codes, independent of modifier release order.
     int64_t next_poll=0, next_identity=0;
     unsigned hits=0,misses=0;
     void miss(int64_t us) {
@@ -67,7 +68,7 @@ private:
             attached=false;
             misses=0;
             modifiers=0;
-            enter_held=switch_held=catalog_held=fraction_held=false;
+            held.reset();
         }
         next_poll=us+(attached ? 80000 : 200000);
     }
@@ -81,28 +82,22 @@ private:
             else modifiers&=~bit;
             return {};
         }
-        // A history recall or menu confirmation must not become a second
-        // action on the same press, even if Ctrl changes before key-up.
-        if ((raw&0x7f)==0x3d) {
-            if (down && enter_held) return {};
-            enter_held=down;
-        }
-        // Latch only the shortcuts. A repeated down after Ctrl comes up
-        // must not advance a field, search the catalog or type a star.
-        if (raw==0x20) switch_held=false;
-        if (raw==0x39) catalog_held=false;
-        if (raw==0x18) fraction_held=false;
-        if (!down || (modifiers&alt)) return {};
-        if ((raw==0xa0 && switch_held) || (raw==0xb9 && catalog_held) ||
-            (raw==0x98 && fraction_held)) return {};
+        // Only Enter and one-shot shortcuts consume repeat packets. A
+        // repeated Z after Ctrl goes up would otherwise discard Redo.
+        const auto key=raw&0x7f;
+        if (!down) { held[key]=false; return {}; }
+        if (held[key]) return {};
+        if (raw==0xbd) held[key]=true; // Enter, even across a modifier change.
+        if (modifiers&alt) return {};
         const bool shift=modifiers&aa, layer=modifiers&sym;
         if (modifiers&ctrl) {
-            if (raw==0xa0) { switch_held=true; return "SwitchEdge"; } // Tab
-            if (raw==0xc2) return "Undo"; // Z
-            if (raw==0xa6) return "Redo"; // Y
+            auto once=[&](const char* action) { held[key]=true; return action; };
+            if (raw==0xa0) return once("SwitchEdge"); // Tab
+            if (raw==0xc2) return once("Undo"); // Z
+            if (raw==0xa6) return once("Redo"); // Y
             if (raw==0x8d || raw==0xad) return "Clear";
-            if (raw==0x98) { fraction_held=true; return "Frac"; }
-            if (raw==0xb9) { catalog_held=true; return "Catalog"; } // K
+            if (raw==0x98) return once("Frac");
+            if (raw==0xb9) return once("Catalog"); // K
             if (raw==0xbd) return "Approx"; // Ctrl+Enter
             return {};
         }
