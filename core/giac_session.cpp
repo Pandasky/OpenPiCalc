@@ -7,6 +7,7 @@
 // Only the reference executables use the C ABI alone (including the legacy DLL).
 extern "C" const char* caseval(const char*);
 #else
+#include "expression_tokens.hpp"
 // Match the pinned Giac objects. No Giac headers escape this translation unit.
 #define HAVE_CONFIG_H
 #define IN_GIAC
@@ -52,7 +53,7 @@ giac::gen calculator_log(const giac::gen& arg,const giac::context* ctx) {
     return answer;
 }
 
-// Only rewrite a complete call name, never a substring of an identifier or string.
+// Translate numeric literals and log calls only in the evaluation copy.
 // Keep the original spelling in the editable worksheet and all cursor offsets.
 std::string calculator_expression(const std::string& input) {
     std::string out;
@@ -60,16 +61,24 @@ std::string calculator_expression(const std::string& input) {
     size_t copied=0;
     for (size_t i=0;i<input.size();) {
         if (input[i]=='"' || input[i]=='`') {
-            char quote=input[i++];
-            while (i<input.size()) {
-                char c=input[i++];
-                if (c==quote) break;
-                if (c=='\\' && i<input.size()) ++i;
-            }
+            i=openpicalc::tokens::quoted_end(input,i);
         } else if (input[i]=='/' && i+1<input.size() && (input[i+1]=='/' || input[i+1]=='*')) {
             // A second operator can turn the rest of a worksheet entry into a
             // Giac comment. Reject it before evaluation, including assignments.
             throw std::runtime_error(input[i+1]=='/' ? "Check //" : "Check /*");
+        } else if (input[i]=='.' && i+1<input.size() && input[i+1]=='.') {
+            i+=2;
+        } else if (openpicalc::tokens::digit(input,i) ||
+                   (input[i]=='.' && openpicalc::tokens::digit(input,i+1))) {
+            const auto number=openpicalc::tokens::decimal(input,i);
+            if (number.integer() && input[i]=='0' && number.end>i+1) {
+                // Giac can read a leading zero as octal. Keep one digit for
+                // zero itself. No machine integer conversion or loss of precision.
+                out.append(input,copied,i-copied);
+                copied=i+1;
+                while (copied+1<number.end && input[copied]=='0') ++copied;
+            }
+            i=number.end;
         } else if (name_char(input[i])) {
             size_t start=i++;
             while (i<input.size() && name_char(input[i])) ++i;
@@ -176,9 +185,7 @@ Result Session::evaluate(const std::string& expression,Evaluation mode,Syntax sy
         input_count=giac::history_in(ctx).size();
         output_count=giac::history_out(ctx).size();
         std::string translated;
-        if (syntax==Syntax::calculator &&
-            (expression.find("log")!=expression.npos || expression.find("//")!=expression.npos ||
-             expression.find("/*")!=expression.npos)) {
+        if (syntax==Syntax::calculator) {
             try { translated=calculator_expression(expression); }
             catch (const std::runtime_error& e) { return {false,e.what()}; }
         }

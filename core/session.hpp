@@ -16,7 +16,7 @@ public:
     static Session& current();
     // A request for only this submission. Standard preserves Giac's native behaviour.
     enum class Evaluation { standard, approximate };
-    // The worksheet uses log(value[,base]). Diagnostic clients use raw Giac names.
+    // The worksheet uses decimal integers and log(value[,base]). Diagnostics use native Giac.
     enum class Syntax { giac, calculator };
     Result evaluate(const std::string& expression,Evaluation mode=Evaluation::standard,
                     Syntax syntax=Syntax::giac);

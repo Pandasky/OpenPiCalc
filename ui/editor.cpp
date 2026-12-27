@@ -1,6 +1,7 @@
 #include "editor.hpp"
 #include "catalog.hpp"
 #include "../core/session.hpp"
+#include "../core/expression_tokens.hpp"
 #include <algorithm>
 #include <cctype>
 #include <new>
@@ -175,27 +176,12 @@ static bool name_start(char c) {
 }
 
 size_t math_token_end(std::string_view text,size_t start) {
-    auto digit=[&](size_t i) { return i<text.size() && text[i]>='0' && text[i]<='9'; };
     if (start>=text.size()) return text.size();
-    size_t i=start;
-    if (name_start(text[i])) {
-        do { ++i; } while (i<text.size() && (name_start(text[i]) || digit(i)));
-        return i;
-    }
-    if (!digit(i)) return i+1;
-    while (digit(i)) ++i;
-    if (i<text.size() && text[i]=='.') {
-        ++i;
-        while (digit(i)) ++i;
-    }
-    if (i<text.size() && (text[i]=='e' || text[i]=='E')) {
-        size_t exponent=i+1;
-        if (exponent<text.size() && (text[exponent]=='+' || text[exponent]=='-')) ++exponent;
-        if (digit(exponent)) {
-            i=exponent;
-            while (digit(i)) ++i;
-        }
-    }
+    if (tokens::digit(text,start)) return tokens::decimal(text,start).end;
+    if (text[start]=='"' || text[start]=='`') return tokens::quoted_end(text,start);
+    size_t i=start+1;
+    if (name_start(text[start]))
+        while (i<text.size() && (name_start(text[i]) || tokens::digit(text,i))) ++i;
     return i;
 }
 
@@ -534,6 +520,28 @@ void Editor::recall(size_t index,bool answer) {
     press("Enter");
 }
 
+// Only an e/E that was part of a number in the source needs both sides.
+// A selection can still take digits alone, or shorten a multi-digit exponent.
+static bool cuts_exponent(std::string_view source,size_t begin,size_t end) {
+    if (source.substr(begin,end-begin).find_first_of("eE")==source.npos) return false;
+    for (size_t i=0;i<end;) {
+        if (!tokens::digit(source,i)) {
+            i=math_token_end(source,i);
+            continue;
+        }
+        const auto number=tokens::decimal(source,i);
+        const auto e=number.exponent;
+        if (e>=begin && e<end) {
+            const auto from=std::max(i,begin), to=std::min(number.end,end);
+            constexpr auto digits="0123456789";
+            if (source.substr(from,e-from).find_first_of(digits)==source.npos ||
+                source.substr(e+1,to-e-1).find_first_of(digits)==source.npos) return true;
+        }
+        i=number.end;
+    }
+    return false;
+}
+
 void Editor::insert_selection(const HistorySelection& selected) {
     const auto& item=history[selected.index];
     std::string_view source=selected.answer ? item.answer : item.input;
@@ -557,7 +565,8 @@ void Editor::insert_selection(const HistorySelection& selected) {
     // Reject a long selection before copying it out of worksheet storage.
     if (end-begin>limit) { result="Input limit: 128 characters"; error=true; return; }
     std::string copy(source.substr(begin,end-begin));
-    if ((begin!=0 || end!=int(source.size())) && !single_math_argument(copy)) {
+    if ((begin!=0 || end!=int(source.size())) &&
+        (!single_math_argument(copy) || cuts_exponent(source,begin,end))) {
         result="Select a complete expression";
         error=true;
         return;

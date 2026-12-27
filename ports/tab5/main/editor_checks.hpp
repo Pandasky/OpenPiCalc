@@ -521,6 +521,17 @@ inline const char* check_selection_edges() {
     for (int i=0;i<3;++i) ed.move_history_edge(Editor::Edge::start,1);
     ed.press("Enter");
     if (ed.error || ed.input!="2" || ed.history.size()!=1) return "log base";
+    for (auto key:{"Power","1","0","Enter"}) ed.press(key);
+    if (ed.error || ed.result!="1024") return "decimal setup";
+    for (auto key:{"Up","Shift+Right","Enter"}) ed.press(key);
+    if (ed.error || ed.input!="024" || ed.cursor!=3 || ed.history.size()!=2) return "zero recall";
+    ed.press("Enter");
+    if (ed.error || ed.result!="24" || ed.history.back().input!="024") return "decimal recall";
+    for (auto key:{"1","e","-","3","Enter"}) ed.press(key);
+    if (ed.error || ed.result!="0.001") return "scientific setup";
+    for (auto key:{"7","Up","Up","Shift+Left","Shift+Left","Enter"}) ed.press(key);
+    if (!ed.error || ed.result!="Select a complete expression" || ed.input!="7" ||
+        ed.cursor!=1 || ed.history.size()!=4) return "truncated exponent";
     for (auto key:{"Clear","2","Power","1","5","0","0","Enter"}) ed.press(key);
     if (ed.error || ed.result.size()!=452) return "long answer setup";
     const int height=view.paper_height();

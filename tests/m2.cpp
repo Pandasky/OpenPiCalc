@@ -2028,6 +2028,7 @@ void catalog_checks() {
 }
 
 #include "input_parity.hpp"
+#include "number_input.hpp"
 #include "template_roundtrip.hpp"
 #include "edit_selection.hpp"
 #include "history_undo.hpp"
@@ -2040,6 +2041,7 @@ void catalog_checks() {
 
 int main() {
     input_parity::checks();
+    number_input::checks();
     submission_checks();
     edit_selection_checks();
     history_undo_checks();
@@ -2060,7 +2062,7 @@ int main() {
     selection_scroll_checks();
     landscape_background_checks();
     const auto edge_issue=openpicalc::diagnostics::check_selection_edges();
-    check(!edge_issue,edge_issue ? edge_issue : "shared log selection and long answer diagnostics");
+    check(!edge_issue,edge_issue ? edge_issue : "shared log, decimal, scientific and long answer diagnostics");
     radical_selection_checks();
     history_selection_checks();
     recall_integrity_checks();
