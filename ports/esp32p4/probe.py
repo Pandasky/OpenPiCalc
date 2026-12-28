@@ -68,6 +68,25 @@ def prepare():
         data = data.replace(original, b"int threads=1;")
     global_cc.write_bytes(data)
     giac_memory.patch_giac(SRC)
+    # simplify(1, d) normally returns before sign normalization. Fraction
+    # division relies on a positive denominator for exact equality.
+    giac_memory.patch(SRC / "gen.cc", [(
+        b"    if (is_one(n))\n      return n;\n    if ((n.type==_POLY) && (d.type==_POLY)){",
+        b"""    if (is_one(n)){
+      if ((n.type==_INT_ || n.type==_ZINT) &&
+          (d.type==_INT_ || d.type==_ZINT) && !is_positive(d,context0)){
+        // Widen before negating a machine integer.
+        d=d.type==_INT_ ? gen(-static_cast<longlong>(d.val)) : -d;
+        n=minus_one;
+      }
+      return n;
+    }
+    if ((n.type==_POLY) && (d.type==_POLY)){"""
+    ), (
+        # Preserve the signed 32-bit interpretation of base-prefixed literals.
+        # The wide constructor stores INT_MIN as a big integer, safe to negate.
+        b"return gen ( int(ll));", b"return gen(static_cast<longlong>(int(ll)));"
+    )])
     # Report the original input (owned by the caller throughout yyparse).
     lexer = SRC / "input_lexer.ll"
     data = lexer.read_bytes()

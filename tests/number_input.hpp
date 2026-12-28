@@ -135,8 +135,46 @@ void scientific() {
     }
 }
 
+void signed_quotients() {
+    auto& session=openpicalc::Session::current();
+    for (const auto& [input,expected]:{
+            std::pair{"1/2/-2","-1/4"},{"1/2/-2==-1/4","true"},{"1/2/-2==1/4","false"},
+            {"1+1/2/-2","3/4"},{"1/2/(-2/3)","-3/4"},{"1/2/-3/-4","1/24"},
+            {"(-1)/2/-2","1/4"},{"1/2/0x80000000","-1/4294967296"},
+            {"0x80000000","-2147483648"},{"1/0x80000000","-1/2147483648"},
+            {"1/0o20000000000","-1/2147483648"},{"-0b10000000000000000000000000000000","2147483648"},
+            {"0x7fffffff","2147483647"},{"0x80000001","-2147483647"},{"0xffffffff","-1"},
+            {"1/2/(-18446744073709551617)","-1/36893488147419103234"}}) {
+        const auto result=session.evaluate(input);
+        check(result.ok && result.text==expected,input);
+    }
+    for (bool physical:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        if (physical) {
+            c.press(0x81); c.chord(0xb0,0x98); c.press(0x82);
+            c.chord(0xb0,0x98); c.press(0x8b); c.press(0x82);
+        } else {
+            auto key=[&](int r,int col){ c.tap(tall.key(r,col,c.keys.columns())); };
+            key(4,0); key(2,3); key(4,1); key(2,3); key(4,3); key(4,1);
+        }
+        check(ed.input=="1/2/-2","both keyboards enter the same signed quotient");
+        c.enter(physical);
+        check(!ed.error && ed.result=="-1/4" && ed.history.size()==1,
+              "exact division puts the sign in the numerator");
+        c.select_original(physical);
+        c.enter(physical);
+        check(!ed.error && ed.fraction_bars.size()==2 && ed.history.size()==1,
+              "recall restores both divisions without evaluating");
+        c.enter(physical);
+        check(!ed.error && ed.result=="-1/4" && ed.history.size()==2,
+              "nested fractions keep the signed quotient on resubmission");
+    }
+}
+
 void checks() {
     integers();
+    signed_quotients();
     scientific();
 }
 }

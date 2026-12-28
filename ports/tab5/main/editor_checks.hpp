@@ -364,6 +364,16 @@ inline const char* check_draft_operators() {
         ed.press("Enter");
         if (ed.error || ed.result!=expected || ed.history.size()!=2) return "changed operator grouping";
     }
+    {
+        ui::Editor ed;
+        for (auto k:{"1","-","-","1","/","2","/","-","2","=","=","3","/","4","Enter"})
+            ed.press(k);
+        if (ed.error || ed.result!="true") return "signed quotient equality";
+        for (auto k:{"Up","Up","Enter"}) ed.press(k);
+        if (ed.error || ed.input.empty() || ed.history.size()!=1) return "signed quotient recall";
+        ed.press("Enter");
+        if (ed.error || ed.result!="true" || ed.history.size()!=2) return "signed quotient resubmission";
+    }
     ui::Editor ed;
     for (auto k:{"9","/","3","/","2","Left","Left","Del","Enter"}) ed.press(k);
     if (!ed.error || ed.result!="Check //" || ed.input!="9//2" || ed.cursor!=2 ||

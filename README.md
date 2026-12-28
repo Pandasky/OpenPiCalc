@@ -374,6 +374,8 @@ Windows 预编译库依赖 FLTK 和 OpenGL。P4 验证选择从独立 Giac 源�
 
 构建目录使用专用 config.h，按目标编译器设置整数与指针宽度，选择 configure.ac 中的 BF2GMP，不启用桌面线程或窗口库。在 libbf.c 的 32 位分支，用 int 临时变量接收 bf_get_int32 的输出再赋给 slimb_t，解决此平台 long* 与 int* 类型不兼容的问题，保留原返回状态。所有调整仅作用于构建副本。
 
+`probe.py` 还在 Giac `gen.cc` 的 `simplify` 中修正整数分母的符号。分子为整数 `1` 时，上游提前返回会使 `1/2/-2` 得到 `1/-4`，与 `-1/4` 比较返回 `false`。构建补丁只在这条路径遇到负整数分母时同时反转分子和分母，并返回约分因子 `-1`。在 `chartab2gen` 中保留原有的补码解释，再通过宽整数构造函数存储，避免 `0x80000000` 表示的 `-2147483648` 在取负时溢出。电脑和 P4 使用同一份修正。更新后执行 `python ports/esp32p4/build_core.py both` 重建，再用 `python tests/signed_quotients.py` 对照 Python 标准库的精确分数结果。
+
 WinFlexBison 2.5.25 在电脑上从 input_lexer.ll 和 input_parser.yy 生成两个 C++ 文件及配套头文件。脚本固定工具包的 SHA-256；该包与 Giac 源码包均有缓存即可离线复跑。语法文件显式添加 %lex-param，将 scanner 传给词法分析器。Bison 报告 676 个移入/归约冲突，保留上游语法和 Bison 的默认决议。[WinFlexBison 发布页](https://github.com/lexxmark/winflexbison/releases/tag/v2.5.25)
 
 P4 构建副本将 Bison 状态栈的初始容量与上限都设为 200，避免在栈扩展时搬移 C++ 语义值。Espressif GCC 14.2 在 -Os 下给出的 giac_yyparse 静态栈帧从 40,448 降到 2,448 字节，记录见 build/p4-probe/input_parser.su。M1 题组的任务栈观测见下文，深层嵌套的边界仍待验证。
