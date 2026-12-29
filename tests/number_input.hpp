@@ -70,6 +70,73 @@ void integers() {
     }
 }
 
+void fraction_recall_limits() {
+    // The exact answer is shorter than its editable form by four delimiters.
+    for (bool physical:{false,true}) {
+        for (int exponent:{402,406,418,420}) {
+            Calculator c;
+            auto& ed=c.ed;
+            type(ed,"1/2"); ed.press("Power"); type(ed,std::to_string(exponent));
+            c.enter(physical);
+            const auto answer=ed.result;
+            const int length=exponent==402 ? 124 : exponent==406 ? 125 : exponent==418 ? 128 : 129;
+            check(!ed.error && int(answer.size())==length && answer.find("1/")==0,
+                  "create a long exact quotient at the editing limit");
+            if (physical) c.press(0xbb);
+            else {
+                const auto sheet=compose(ed,tall.width,tall.paper_height());
+                const auto& line=row(sheet,RowKind::answer);
+                check(!line.math.rows.empty(),"long answer is wrapped");
+                const auto& tail=line.math.rows.back();
+                c.route.tap(sheet,line.x+tail.x+3,line.axis+tail.top+6);
+            }
+            check(ed.selection && ed.selection->answer,"select the long answer before confirmation");
+            c.enter(physical);
+            if (length>Editor::limit) {
+                check(ed.error && ed.result=="Input limit: 128 characters" && ed.input.empty() &&
+                      !ed.can_undo() && ed.history.size()==1,"never truncate an oversized answer");
+                continue;
+            }
+            const bool stacked=length+4<=Editor::limit;
+            const auto expected=stacked ? "(1)/("+answer.substr(2)+")" : answer;
+            check(!ed.error && ed.input==expected && ed.cursor==int(expected.size()) &&
+                  ed.fraction_bars.size()==size_t(stacked) && ed.history.size()==1,
+                  "restore a stacked quotient when it fits, otherwise keep the full source");
+            c.tap(tall.tab(3));
+            check(ed.input.empty() && !ed.can_undo() && ed.can_redo() && ed.history.size()==1,
+                  "one Undo removes the complete insertion");
+            c.chord(0xc0,0xa6);
+            c.enter(physical);
+            check(!ed.error && ed.result==answer && ed.history.size()==2,
+                  "redo and resubmit the whole exact answer");
+        }
+
+        // Keep an explicit Frac in a trimmed selection, including the offset
+        // from the enclosing denominator. Losing this bar changes 8/3 to 1/6.
+        Calculator c;
+        auto& ed=c.ed;
+        type(ed,"9+2/");
+        for (auto key:{"Frac","3","Next","4","Next"}) ed.press(key);
+        for (int i=0;i<16;++i) type(ed,"+1/2");
+        const auto part=ed.input.substr(2);
+        c.enter(physical);
+        check(!ed.error && ed.result=="59/3","create a mixed quotient with an explicit inner fraction");
+        ed.press("Frac"); ed.press("1"); ed.press("Next");
+        c.select_original(physical);
+        c.shrink(physical,2,0);
+        c.enter(physical);
+        check(!ed.error && ed.input=="(1)/(("+part+"))" && ed.cursor==int(ed.input.size())-1 &&
+              ed.fraction_bars==std::vector<int>{3,11} && ed.history.size()==1,
+              "preserve both template bars when inserting a long range into a denominator");
+        ed.press("Undo");
+        check(ed.input=="(1)/()" && ed.cursor==5 && ed.fraction_bars==std::vector<int>{3},
+              "undo restores the empty denominator and caret");
+        ed.press("Redo"); c.enter(physical);
+        check(!ed.error && ed.result=="3/32" && ed.history.size()==2,
+              "resubmit the nested quotient with its original grouping");
+    }
+}
+
 void octal_prefix() {
     for (bool physical:{false,true}) {
         Calculator c;
@@ -212,6 +279,7 @@ void signed_quotients() {
 void checks() {
     integers();
     octal_prefix();
+    fraction_recall_limits();
     signed_quotients();
     scientific();
 }

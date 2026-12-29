@@ -700,6 +700,20 @@ inline const char* check_expand_recall(int width,int height) {
 }
 
 inline const char* check_long_draft(int width,int height) {
+    // The source still fits even though 17 editable fractions would need
+    // 135 characters. Recalling it must not submit or truncate any term.
+    {
+        ui::Editor sum;
+        std::string source="1/2";
+        for (int i=1;i<17;++i) source+="+1/2";
+        sum.press(source); sum.press("Enter");
+        if (sum.error || sum.result!="17/2") return "long fraction sum";
+        sum.recall(0,false);
+        if (sum.error || sum.input!=source || sum.history.size()!=1 || !sum.fraction_bars.empty())
+            return "long quotient recall";
+        sum.press("Enter");
+        if (sum.error || sum.result!="17/2" || sum.history.size()!=2) return "long quotient resubmission";
+    }
     // The narrow draft exposes source syntax. The slash is part of the
     // template and only the two fields can receive the next digit.
     {

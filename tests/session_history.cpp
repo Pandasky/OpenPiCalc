@@ -130,16 +130,23 @@ void check_selection_failure() {
 void check_recall_failure() {
     using namespace openpicalc::ui;
     enum class Way { touch, keyboard, tap };
+    enum class Pick { digit, fraction, sum };
+    std::string sum="1/2";
+    for (int i=1;i<17;++i) sum+="+1/2";
     int denied=0;
     for (auto way:{Way::touch,Way::keyboard,Way::tap}) {
         const bool physical=way==Way::keyboard;
         const Workspace view=physical ? Workspace{1280,720,true} : Workspace{720,1280,false};
-        for (bool whole:{false,true}) for (int n=0;;++n) {
+        for (auto pick:{Pick::digit,Pick::fraction,Pick::sum}) for (int n=0;;++n) {
+            const bool whole=pick!=Pick::digit;
             Editor ed;
             Keyboard keys;
             Toolbar bar;
             InputRouter route{ed,keys,bar,true};
-            if (whole) {
+            if (pick==Pick::sum) {
+                ed.history.emplace_back(sum,"17/2");
+                ed.press("Up"); ed.press("Up");
+            } else if (whole) {
                 ed.history.emplace_back("1/3+1/6","1/2");
                 ed.press("Up");
             } else {
@@ -182,8 +189,9 @@ void check_recall_failure() {
                     "a hidden selection must survive the recovery input");
             sheet=vertical_sheet(ed,view.width,view.paper_height());
             require(confirm()==InputUpdate::relayout && !ed.error && !ed.selection && ed.history.size()==1 &&
-                    ed.input==(whole ? "(1)/(2)" : "7+92") && ed.cursor==(whole ? 7 : 3) &&
-                    ed.fraction_bars==(whole ? std::vector<int>{3} : std::vector<int>{}),
+                    ed.input==(pick==Pick::sum ? sum : whole ? "(1)/(2)" : "7+92") &&
+                    ed.cursor==(whole ? int(ed.input.size()) : 3) &&
+                    ed.fraction_bars==(pick==Pick::fraction ? std::vector<int>{3} : std::vector<int>{}),
                     "retry did not insert the intended range exactly once");
             ed.press("Undo");
             require(ed.input==(whole ? "" : "7+2") && ed.cursor==(whole ? 0 : 2) &&

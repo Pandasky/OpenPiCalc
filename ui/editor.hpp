@@ -199,8 +199,9 @@ struct Layout {
 };
 
 // Convert the history typesetter's fractions into editable Frac fields.
+// Keep the source and existing Frac fields if extra delimiters would not fit.
 // Returns false if a partial selection cuts through a division.
-bool restore_fractions(std::string& text,std::vector<int>& bars);
+bool restore_fractions(std::string& text,std::vector<int>& bars,int room);
 // Reject a selection that would borrow a numerator's delimiters to close its parent.
 bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bars,
                                int& begin,int& end);

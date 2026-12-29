@@ -452,13 +452,24 @@ bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
     return true;
 }
 
-bool restore_fractions(std::string& text,std::vector<int>& bars) {
-    if (text.find('/')==std::string::npos) return true;
+bool restore_fractions(std::string& text,std::vector<int>& bars,int room) {
     // Other Giac syntax (strings, lists, assignments, etc.) must round trip verbatim.
     if (!uses_math_characters(text)) return true;
     Typesetter t{text,false,&bars,true};
     if (!t.stack_linear) return true;
     t.parse(0,int(text.size()),32);
+    // Validate every division before falling back to the unmodified source.
+    // A trailing "2/" is still incomplete even if earlier fractions fill the draft.
+    int length=int(text.size());
+    for (const auto& box:t.boxes) {
+        if (box.kind!=Kind::fraction) continue;
+        for (int id:box.children) {
+            const auto& part=t.boxes[id];
+            if (part.a==part.b) return false;
+            if (part.kind!=group) length+=2;
+        }
+    }
+    if (length>room) return true;
     std::vector<int> opens(text.size()+1), closes(text.size()+1);
     std::vector<bool> fraction(text.size());
     for (const auto& box:t.boxes) {
@@ -466,12 +477,11 @@ bool restore_fractions(std::string& text,std::vector<int>& bars) {
         fraction[t.boxes[box.children.front()].b]=true;
         for (int id:box.children) {
             const auto& part=t.boxes[id];
-            // "2/" or "/3" would emit a closing and opening delimiter at the same offset.
-            if (part.a==part.b) return false;
             if (part.kind!=group) { ++opens[part.a]; ++closes[part.b]; }
         }
     }
     std::string draft;
+    draft.reserve(length);
     bars.clear();
     for (size_t i=0;i<=text.size();++i) {
         draft.append(closes[i],')');

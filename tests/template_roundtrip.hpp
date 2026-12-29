@@ -174,6 +174,58 @@ void correction_checks() {
           "nested operators cannot turn a failed log into a string result");
 }
 
+void recall_grouping_checks() {
+    auto quotient=[](int n) {
+        std::string s="1";
+        for (int i=0;i<n;++i) s+="/2";
+        return s;
+    };
+    Editor nested;
+    type(nested,quotient(22)); nested.press("Enter");
+    type(nested,"1/"); nested.recall(0,false);
+    check(nested.input=="1/("+quotient(22)+")" && nested.fraction_bars.empty(),
+          "a compact divisor still needs its outer parentheses");
+    nested.press("Enter");
+    check(!nested.error && nested.result=="4194304","preserve the complete divisor");
+
+    for (int n:{60,61}) {
+        Editor ed;
+        type(ed,quotient(n)); ed.press("Enter");
+        for (auto key:{"Frac","1","Next","5","Undo"}) ed.press(key);
+        ed.recall(0,false);
+        if (n==60) {
+            check(!ed.error && ed.input=="(1)/("+quotient(n)+")" && ed.cursor==126 &&
+                  ed.fraction_bars==std::vector<int>{3},"reuse the empty field's own delimiters");
+            ed.press("Enter");
+            check(!ed.error && ed.result=="1152921504606846976","evaluate the full field");
+        } else {
+            check(ed.error && ed.input=="(1)/()" && ed.cursor==5 && ed.history.size()==1 &&
+                  ed.fraction_bars==std::vector<int>{3} && ed.can_redo(),
+                  "real overflow preserves the empty template and redo stack");
+            ed.press("Redo");
+            check(ed.input=="(1)/(5)","retry after an oversized recall");
+        }
+    }
+
+    Editor partial;
+    type(partial,quotient(22)); partial.press("Enter");
+    for (auto key:{"7","+","Up","Up","Shift+Left","Enter"}) partial.press(key);
+    check(partial.error && partial.result=="Select a complete expression" && partial.input=="7+" &&
+          partial.cursor==2 && partial.history.size()==1,"validate the final division before falling back");
+
+    Editor root;
+    const std::string text="1/"+std::string(108,'1');
+    type(root,text); root.press("Enter");
+    type(root,"sqrt");
+    for (auto key:{"Frac","9","Next","4","Left","Left","Left","Left"}) root.press(key);
+    root.recall(0,false);
+    check(!root.error && root.input=="sqrt(("+text+")(9)/(4))" &&
+          root.fraction_bars==std::vector<int>{120},"reserve the enclosing radical's own parentheses");
+    root.press("Undo");
+    check(root.input=="sqrt(9)/(4)" && root.cursor==4 && root.fraction_bars==std::vector<int>{7},
+          "undo restores the shared radical boundary");
+}
+
 void boundary_checks() {
     Editor root;
     type(root,"sqrt");
@@ -218,6 +270,7 @@ void checks() {
     grouping_checks();
     correction_checks();
     boundary_checks();
+    recall_grouping_checks();
     exercise("2");
     exercise("3");
 }

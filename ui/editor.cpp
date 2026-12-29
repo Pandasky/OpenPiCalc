@@ -580,12 +580,23 @@ void Editor::insert_selection(const HistorySelection& selected) {
         for (int bar:item.fraction_bars)
             if (bar>=begin && bar<end) bars.push_back(bar-begin);
     }
-    if (!restore_fractions(copy,bars)) {
-        result="Select a complete expression";
-        error=true;
-        return;
+    bool as_operand=!input.empty() &&
+                    !(empty_function_argument(input,cursor) && single_math_argument(copy));
+    if (copy.find('/')!=std::string::npos) {
+        int room=limit-int(input.size());
+        if (shared_radical_end(input,cursor,fraction_bars)>=0) room-=2;
+        // Preserve normal grouping. Only reuse an empty field's own parentheses
+        // if a second pair would prevent the source itself from fitting.
+        if (as_operand && int(copy.size())+2>room && cursor>0 &&
+            input[cursor-1]=='(' && input[cursor]==')' && single_math_argument(copy))
+            as_operand=false;
+        if (!restore_fractions(copy,bars,room-(as_operand ? 2 : 0))) {
+            result="Select a complete expression";
+            error=true;
+            return;
+        }
     }
-    if (!input.empty() && !(empty_function_argument(input,cursor) && single_math_argument(copy))) {
+    if (as_operand) {
         auto wrapped=operand(copy);
         if (wrapped!=copy) for (int& bar:bars) ++bar;
         copy=std::move(wrapped);
