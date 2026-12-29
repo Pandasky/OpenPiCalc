@@ -1491,11 +1491,13 @@ void keyboard_handoff_checks(bool reverse) {
     openpicalc::tab5::A164 dock;
     int64_t now=0;
     openpicalc::DisplayPages pages;
+    openpicalc::KeyboardQueue queue;
     auto poll=[&](int64_t elapsed) {
-        openpicalc::KeyboardBatch batch;
-        dock.poll(now+=elapsed,bus,[&](const std::string& action) {
-            if (!batch.blocks(pages,0,bar,action)) route.dispatch(action,dock.attached);
+        auto depth=[&](uint8_t count){ queue.observe(count,ed.busy(),pages,0); };
+        dock.poll_packets(now+=elapsed,bus,depth,[&](const std::string& action) {
+            if (!queue.blocks(bar,action)) route.dispatch(action,dock.attached);
         });
+        if (!dock.attached) queue={};
     };
     auto send=[&](std::initializer_list<uint8_t> events) {
         bus.events.insert(bus.events.end(),events);

@@ -756,18 +756,21 @@ static void poll_keyboard() {
     const uint32_t sampled_frame=epoch();
     const bool attached=dock.attached;
     const uint8_t mods=dock.modifiers;
-    openpicalc::KeyboardBatch batch;
-    dock.poll(now,keyboard_bus,[&](const std::string& key) {
+    static openpicalc::KeyboardQueue queue;
+    auto depth=[&](uint8_t count) { queue.observe(count,editor.busy(),page_ring,sampled_frame); };
+    dock.poll_packets(now,keyboard_bus,depth,[&](const std::string& key) {
+        const bool blocked=queue.blocks(toolbar,key);
+        if (key.empty()) return;
         digits.invalidate();
         if (held) wait_release=true;
-        // A poll can deliver several keys before present() runs.
-        if (recovery.pending()) return;
-        if (!recovery.missing() && batch.blocks(page_ring,sampled_frame,toolbar,key,editor.busy())) return;
+        if (recovery.pending() || (!recovery.missing() && blocked)) return;
         apply_update(router.dispatch(key,dock.attached,recovery.missing()));
+        if (editor.busy()) queue.submitted();
         blink.restart(esp_timer_get_time());
     });
     dirty|=mods!=dock.modifiers;
     if (attached==dock.attached) return;
+    if (!dock.attached) queue={};
     digits.invalidate();
     stop_sampling();
     if (probe.active) probe={};

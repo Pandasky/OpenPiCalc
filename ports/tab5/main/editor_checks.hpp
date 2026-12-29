@@ -1,14 +1,38 @@
 #pragma once
 
 #include "a164.hpp"
+#include "display_pages.hpp"
 #include "../../../core/session.hpp"
 #include "../../../ui/input.hpp"
 #include <algorithm>
 #include <utility>
 
 namespace openpicalc::diagnostics {
+// Simulate a result arriving between two reads of the same A164 FIFO.
+inline const char* check_queued_commands() {
+    ui::Toolbar bar;
+    DisplayPages pages;
+    KeyboardQueue queue;
+    queue.observe(10,true,pages,0);
+    if (!queue.blocks(bar,"Up")) return "busy arrow";
+    for (int i=0;i<7;++i) queue.blocks(bar,{});
+    queue.observe(4,false,pages,1);
+    if (!queue.blocks(bar,"Del") || !queue.blocks(bar,{}) || queue.blocks(bar,"Enter"))
+        return "queued delete or fresh Enter";
+
+    queue.observe(10,false,pages,1);
+    queue.blocks(bar,"Enter");
+    queue.submitted();
+    for (int i=0;i<7;++i) queue.blocks(bar,{});
+    queue.observe(4,false,pages,2);
+    if (!queue.blocks(bar,"Enter") || !queue.blocks(bar,{}) || queue.blocks(bar,"Approx"))
+        return "queued Enter or fresh approximation";
+    return nullptr;
+}
+
 // Use fresh drafts and the same keyboard, worksheet coordinates and Giac session as the UI.
 inline const char* check_input_modes() {
+    if (auto issue=check_queued_commands()) return issue;
     using namespace ui;
     const Workspace portrait{720,1280,false}, landscape{1280,720,true};
     Keyboard keys;

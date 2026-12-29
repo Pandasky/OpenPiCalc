@@ -69,8 +69,12 @@ void submission_checks() {
         bar.route("Status");
         check(pages.blocks_command(epoch,bar,"Enter") && !pages.blocks_command(epoch,bar,"Down"),
               "the displayed lock blocks Angle confirmation but not panel navigation");
+        openpicalc::KeyboardQueue queued;
+        queued.observe(2,false,pages,epoch);
+        check(queued.blocks(bar,"Enter"),"a queued confirmation cannot change the locked angle");
         bar.route("Down");
-        check(!pages.blocks_command(epoch,bar,"Enter"),"a focused Close command remains available");
+        check(!pages.blocks_command(epoch,bar,"Enter") && !queued.blocks(bar,"Enter"),
+              "a focused Close command remains available");
         bar.route("Enter");
         check(pages.writable(epoch)<0 && !ed.busy() && ed.result=="1/2",
               "the result can be ready before another frame is writable");
@@ -209,18 +213,20 @@ void submission_checks() {
         check(pages.blocks_command(now,bar,"Up") && pages.blocks_command(now,bar,"Down") &&
               !pages.blocks_command(now,bar,"7"),"stale history cannot replace a draft via keyboard arrows");
         for (auto confirm:{"Enter","Approx"}) {
-            openpicalc::KeyboardBatch batch;
-            check(batch.blocks(pages,now,bar,"Up") && batch.blocks(pages,now,bar,"Up") &&
-                  batch.blocks(pages,now,bar,confirm) && !batch.blocks(pages,now,bar,confirm),
+            openpicalc::KeyboardQueue batch;
+            batch.observe(13,false,pages,now);
+            check(batch.blocks(bar,"Up") && batch.blocks(bar,"Up") &&
+                  batch.blocks(bar,confirm) && !batch.blocks(bar,confirm),
                   "a missed history arrow blocks only the immediately queued confirmation");
-            check(batch.blocks(pages,now,bar,"Down") && batch.blocks(pages,now,bar,"Shift+Left") &&
-                  batch.blocks(pages,now,bar,"SwitchEdge") &&
-                  batch.blocks(pages,now,bar,"Shift+Right") && batch.blocks(pages,now,bar,confirm),
+            check(batch.blocks(bar,"Down") && batch.blocks(bar,"Shift+Left") &&
+                  batch.blocks(bar,"SwitchEdge") &&
+                  batch.blocks(bar,"Shift+Right") && batch.blocks(bar,confirm),
                   "queued adjustments cannot let confirmation hit the draft");
-            check(batch.blocks(pages,now,bar,"Down") && !batch.blocks(pages,now,bar,"8") &&
-                  !batch.blocks(pages,now,bar,confirm),"an edit separates a stale arrow from submission");
-            check(batch.blocks(pages,now,bar,"Up") &&
-                  !openpicalc::KeyboardBatch{}.blocks(pages,now,bar,confirm),
+            check(batch.blocks(bar,"Down") && !batch.blocks(bar,"8") &&
+                  !batch.blocks(bar,confirm),"an edit separates a stale arrow from submission");
+            check(batch.blocks(bar,"Up"),"last arrow misses stale history");
+            batch.observe(1,false,pages,now);
+            check(!batch.blocks(bar,confirm),
                   "a new keyboard poll accepts a standalone submission");
         }
         check(tap()==Update::none && ed.input=="7" && !ed.error,
@@ -232,8 +238,9 @@ void submission_checks() {
         ++now;
         check(!pages.blocks_command(now,bar,"Up") && !pages.blocks_command(now,bar,"Down"),
               "arrows resume after the updated worksheet reaches the display");
-        openpicalc::KeyboardBatch fresh;
-        check(!fresh.blocks(pages,now,bar,"Up") && !fresh.blocks(pages,now,bar,"Enter"),
+        openpicalc::KeyboardQueue fresh;
+        fresh.observe(2,false,pages,now);
+        check(!fresh.blocks(bar,"Up") && !fresh.blocks(bar,"Enter"),
               "a visible history row accepts an arrow and Enter in the same poll");
         check(tap()==Update::relayout && ed.input=="0/0" && ed.error,
               "a fresh tap after scanout can recall the failed expression");

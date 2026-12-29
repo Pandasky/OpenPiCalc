@@ -104,33 +104,128 @@ void fraction_boundary_checks() {
           "ordinary division after a whole root still allows recalling that root");
 }
 
-void missed_history_checks() {
-    for (bool busy:{false,true}) for (uint8_t arrow:{0xbb,0xcb}) {
-        for (uint8_t shift_arrow:{0xca,0xcc}) for (uint8_t confirm:{0xbd,0x8d}) {
-            Calculator c;
-            auto& ed=c.ed;
-            ed.history.emplace_back("7","7");
-            if (busy) { type(ed,"1+1"); ed.begin_submission(false); }
-            type(ed,"12+34");
-            c.route.defer_submission=true;
-            openpicalc::DisplayPages pages;
-            pages.submit(1,100);
-            if (!busy) pages.replace_worksheet(wide.paper());
-            openpicalc::KeyboardBatch batch;
-            c.bus.events={arrow,uint8_t(arrow&127),0xb1,shift_arrow,uint8_t(shift_arrow&127),
-                          0x31,confirm,uint8_t(confirm&127)};
-            int blocked=0;
-            c.dock.poll(c.now+=100000,c.bus,[&](const std::string& action) {
-                if (batch.blocks(pages,100,c.bar,action,ed.busy())) ++blocked;
-                else c.route.dispatch(action,true);
-            });
-            check(blocked==3 && c.bus.events.empty() && ed.input=="12+34" && ed.cursor==5 &&
-                  !ed.selection && !ed.draft_selection && ed.history.size()==1,
-                  "a missed history selection cannot submit or delete the draft");
-            c.press(0x8d);
-            check(ed.input=="12+3","a fresh Del still edits the draft");
-        }
+struct QueuedCalculator : Calculator {
+    openpicalc::KeyboardQueue queue;
+    openpicalc::DisplayPages pages;
+    int submissions=0;
+    std::optional<std::string> request;
+    void start(bool approximate=false) {
+        request=ed.begin_submission(approximate);
+        queue.submitted();
     }
+    void finish() {
+        check(request.has_value(),"queued submission has an expression");
+        ed.finish_submission(openpicalc::Session::current().evaluate(*request));
+        request.reset();
+    }
+    void poll(uint32_t epoch=100) {
+        auto depth=[&](uint8_t n){ queue.observe(n,ed.busy(),pages,epoch); };
+        dock.poll_packets(now+=100000,bus,depth,[&](const std::string& action) {
+            if (queue.blocks(bar,action)) return;
+            const auto update=route.dispatch(action,true);
+            if (update==InputUpdate::submit_exact || update==InputUpdate::submit_approx) {
+                ++submissions;
+                start(update==InputUpdate::submit_approx);
+            }
+        });
+        if (!dock.attached) queue={};
+    }
+    QueuedCalculator() {
+        route.defer_submission=true;
+        pages.submit(1,100);
+    }
+};
+
+void missed_history_checks() {
+    for (bool busy:{false,true}) for (uint8_t arrow:{0xbb,0xcb})
+    for (uint8_t edge:{0xca,0xcc}) for (int shifts:{1,2,6,10})
+    for (int op:{0,1,2}) { // Enter, Del, Ctrl+Enter
+        QueuedCalculator c;
+        auto& ed=c.ed;
+        ed.history.emplace_back("7","7");
+        if (busy) { type(ed,"1+1"); c.start(); }
+        else c.pages.replace_worksheet(wide.paper());
+        type(ed,"12+34");
+        auto& q=c.bus.events;
+        q={arrow,uint8_t(arrow&127),0xb1};
+        for (int i=0;i<shifts;++i) q.insert(q.end(),{edge,uint8_t(edge&127)});
+        q.push_back(0x31);
+        if (op==2) q.push_back(0xc0);
+        const uint8_t confirm=op==1 ? 0x8d : 0xbd;
+        q.insert(q.end(),{confirm,uint8_t(confirm&127)});
+        if (op==2) q.push_back(0x40);
+        c.poll();
+        if (busy) c.finish();
+        c.pages.submit(2,101);
+        for (int i=0;i<3 && !q.empty();++i) c.poll(103);
+        check(q.empty() && !c.submissions && ed.input=="12+34" && ed.cursor==5 &&
+              !ed.selection && !ed.draft_selection && ed.history.size()==(busy ? 2u : 1u),
+              "a missed history selection cannot submit or delete the draft across polls");
+        q={0x8d,0x0d};
+        c.poll(103);
+        check(ed.input=="12+3","a fresh Del still edits the draft");
+    }
+}
+
+void queued_submission_checks() {
+    for (bool approximate:{false,true}) for (bool start_here:{false,true}) {
+        QueuedCalculator c;
+        auto& q=c.bus.events;
+        type(c.ed,"1+1");
+        if (start_here) q={0xbd,0x3d};
+        else c.start();
+        q.insert(q.end(),{0x81,1,0x82,2,0x83,3,0x84,4});
+        if (approximate) q.push_back(0xc0);
+        q.insert(q.end(),{0xbd,0x3d});
+        if (approximate) q.push_back(0x40);
+        c.poll();
+        c.finish();
+        c.poll();
+        check(c.submissions==int(start_here) && !c.ed.busy() && c.ed.input=="1234" &&
+              c.ed.history.size()==1,"Enter queued while busy never submits after completion");
+        q={0xbd,0x3d};
+        c.poll();
+        check(c.submissions==1+int(start_here) && c.ed.busy(),"a new Enter submits immediately");
+    }
+    for (bool stale:{false,true}) {
+        QueuedCalculator c;
+        auto& q=c.bus.events;
+        c.ed.history.emplace_back("7","7");
+        c.pages.replace_worksheet(wide.paper());
+        q={0x81,1,0x82,2,0x83,3,0x84,4,0xbb,0x3b};
+        c.poll();
+        if (!stale) c.pages.submit(2,101);
+        q.insert(q.end(),{0xbd,0x3d});
+        c.poll(103);
+        check(c.submissions==int(!stale) && !c.ed.selection,
+              "old arrow protects a new confirmation only if history is still stale");
+    }
+    {
+        QueuedCalculator c;
+        type(c.ed,"1+1");
+        c.start();
+        c.bus.events={0xc0,0xb9,0x39,0x40,0xb5,0x35,0xbd,0x3d}; // Ctrl+K, F, Enter
+        c.poll();
+        c.finish();
+        check(c.ed.input=="factor()" && c.ed.cursor==7 && !c.submissions && !c.bar.open(),
+              "busy Enter can still confirm a catalog template");
+    }
+    QueuedCalculator c;
+    auto& q=c.bus.events;
+    c.dock={};
+    type(c.ed,"1+1");
+    c.start();
+    q={0x81,1,0xbd,0x3d};
+    c.poll();
+    c.poll();
+    check(c.dock.attached && q.size()==4,"first connection rotates before dispatch");
+    c.finish();
+    q.insert(q.end(),{0x82,2,0xbd,0x3d});
+    c.poll();
+    check(c.submissions==1 && q.empty() && c.ed.busy() && c.ed.input.empty(),
+          "Enter from attachment stays blocked but new Enter works in the same read");
+    c.finish();
+    check(c.ed.history.back().input=="12" && c.ed.result=="12","only the new confirmation submitted both digits");
 }
 
 void range_checks() {
@@ -518,5 +613,6 @@ void checks() {
     template_checks();
     fraction_boundary_checks();
     missed_history_checks();
+    queued_submission_checks();
 }
 }

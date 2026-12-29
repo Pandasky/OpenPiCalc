@@ -21,6 +21,15 @@ struct A164 {
     // An address ACK alone must never switch off the only working input.
     template<class Bus,class Dispatch>
     void poll(int64_t us,Bus& bus,Dispatch dispatch) {
+        poll_packets(us,bus,[](uint8_t){},[&](const std::string& action) {
+            if (!action.empty()) dispatch(action);
+        });
+    }
+
+    // Report the FIFO depth, then every packet consumed, including releases
+    // and modifiers. A group already in the FIFO may span several polls.
+    template<class Bus,class Depth,class Packet>
+    void poll_packets(int64_t us,Bus& bus,Depth depth,Packet packet) {
         if (us<next_poll) return;
         if (!attached || us>=next_identity) {
             uint8_t addr=0,version=0,mode=0;
@@ -40,6 +49,7 @@ struct A164 {
         }
         uint8_t count=0;
         if (!bus.read(count_reg,count) || count>32) { miss(us); return; }
+        depth(count);
         if (!attached) {
             attached=true;
             hits=0;
@@ -50,9 +60,8 @@ struct A164 {
         for (unsigned i=0;i<count && i<8;++i) {
             uint8_t raw;
             if (!bus.read(event_reg,raw)) { miss(us); return; }
-            if (raw==0xff) break;
-            const auto action=decode(raw);
-            if (!action.empty()) dispatch(action);
+            if (raw==0xff) { depth(0); break; }
+            packet(decode(raw));
         }
         misses=0;
         next_poll=us+10000;

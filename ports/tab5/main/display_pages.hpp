@@ -165,19 +165,45 @@ private:
     uint32_t retired_at[3]={}, submitted_at=0;
 };
 
-// Navigation that misses its history row must not select, delete or submit
-// the draft instead. An edit or a new poll starts a fresh command.
-class KeyboardBatch {
+// A164 reads at most eight packets per poll. Remember which part of the
+// FIFO was already present while a command's target was unavailable.
+// New arrivals behind that prefix must not inherit its restrictions.
+class KeyboardQueue {
 public:
-    bool blocks(const DisplayPages& pages,uint32_t epoch,const ui::Toolbar& bar,
-                std::string_view key,bool busy=false) {
-        if (missed_arrow && ui::adjusts_history_edge(key)) return true;
-        const bool blocked=(busy && bar.navigates_history(key)) || pages.blocks_command(epoch,bar,key);
-        const bool wrong_target=missed_arrow && (key=="Enter" || key=="Approx" || key=="Del");
-        missed_arrow=blocked && bar.navigates_history(key);
-        return blocked || wrong_target;
+    void observe(uint8_t count,bool busy,const DisplayPages& pages,uint32_t epoch) {
+        pending=count;
+        if (missed_left>count) missed_left=count;
+        if (busy_left>count) busy_left=count;
+        if (history_left>count || (count && pages.blocks_command(epoch,{},"Up")))
+            history_left=count;
+        if (angle_left>count || (count && pages.blocks_command(epoch,{},"Angle")))
+            angle_left=count;
+        if (busy) submitted();
+    }
+
+    // A key in the current poll can itself start a calculation.
+    void submitted() { busy_left=history_left=angle_left=pending; }
+
+    // Consume one packet even on release, modifier or filtered repeat.
+    bool blocks(const ui::Toolbar& bar,std::string_view key) {
+        const bool busy=busy_left, history=history_left, angle=angle_left, missed=missed_left;
+        if (pending) --pending;
+        if (busy_left) --busy_left;
+        if (history_left) --history_left;
+        if (angle_left) --angle_left;
+        if (missed_left) --missed_left;
+        if (key.empty() || (missed && ui::adjusts_history_edge(key))) return true;
+
+        // A missed arrow protects its queued adjustments and one confirmation
+        // or deletion. Editing the draft starts an independent command.
+        const bool wrong_target=missed && (key=="Enter" || key=="Approx" || key=="Del");
+        const bool blocked=history && bar.navigates_history(key);
+        missed_left=blocked ? history_left : 0;
+        const auto action=bar.command(key);
+        return blocked || wrong_target || (angle && action=="Angle") ||
+               (busy && (action=="Enter" || action=="Approx"));
     }
 private:
-    bool missed_arrow=false;
+    uint8_t pending=0, busy_left=0, history_left=0, angle_left=0, missed_left=0;
 };
 }
