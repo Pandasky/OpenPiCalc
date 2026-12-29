@@ -22,6 +22,8 @@ void integers() {
             std::pair{"024","24"},{"8/010","4/5"},{"1/09","1/9"},{"000","0"},
             {"-010+0024","14"},{"0001234567890123456789012345","1234567890123456789012345"},
             {"010+0x1e2+0b0010","494"},{"010..024","10 .. 24"},{"log(010,10)","1"},
+            {"0o10","8"},{"1/010","1/10"},{"0o010+010","18"},{"0o7/0o10","7/8"},
+            {"0o3+0x10+0b1","20"},{"1/0o20000000000","-1/2147483648"},
             {"0010x","10*x"},{"a010","a010"},{"\"024x\"","\"024x\""},
             {"0010E-03","0.01"},{".010","0.01"},
             {"110.010","110.01"},{"2e010","20000000000"},{"2e","2*exp(1)"}}) {
@@ -65,6 +67,41 @@ void integers() {
               "second Enter uses decimal digits and keeps the original notation");
         ed.recall(1,false);
         check(ed.input==text,"a repeated recall preserves leading zeros");
+    }
+}
+
+void octal_prefix() {
+    for (bool physical:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        if (physical) {
+            c.press(0x81); c.chord(0xb0,0x98); // 1 /
+            c.press(0x8a); c.press(0xa9); c.press(0x81); c.press(0x8a);
+        } else {
+            auto key=[&](int r,int col){ c.tap(tall.key(r,col,c.keys.columns())); };
+            key(4,0); key(2,3); key(5,0);
+            c.tap(tall.tab(1)); key(2,2); c.tap(tall.tab(0));
+            key(4,0); key(5,0);
+        }
+        check(ed.input=="1/0o10" && ed.fraction_bars.empty(),"enter an explicit octal divisor");
+        c.enter(physical);
+        check(!ed.error && ed.result=="1/8" && ed.history.size()==1 &&
+              ed.history.front().input=="1/0o10","do not insert multiplication inside an octal number");
+        c.select_original(physical);
+        c.enter(physical);
+        check(ed.input=="(1)/(0o10)" && ed.fraction_bars==std::vector<int>{3} &&
+              ed.history.size()==1,"octal divisor stays together in the recalled fraction");
+        c.enter(physical);
+        check(!ed.error && ed.result=="1/8" && ed.history.size()==2,
+              "resubmitting an octal fraction gives the same answer");
+    }
+    for (auto text:{"0o","0orange","2o10","x0o10"}) {
+        Editor ed;
+        type(ed,text);
+        const auto request=ed.begin_submission(false);
+        const auto s=std::string(text);
+        check(request && *request==(s.front()=='x' ? s : s.substr(0,1)+"*"+s.substr(1)),
+              "ordinary coefficients and names containing o keep their spelling");
     }
 }
 
@@ -174,6 +211,7 @@ void signed_quotients() {
 
 void checks() {
     integers();
+    octal_prefix();
     signed_quotients();
     scientific();
 }

@@ -194,8 +194,12 @@ static Calculation submitted_expression(const std::string& input,const std::vect
         const size_t start=i;
         i=math_token_end(input,start);
         if (input[start]<'0' || input[start]>'9' || i==input.size() || !name_start(input[i])) continue;
-        if (i==start+1 && input[start]=='0' && (input[i]=='x' || input[i]=='b') &&
-            i+1<input.size() && std::isxdigit(static_cast<unsigned char>(input[i+1]))) continue;
+        // Preserve explicit integer prefixes before expanding coefficients.
+        if (i==start+1 && input[start]=='0' && i+1<input.size()) {
+            if (input[i]=='o' && input[i+1]>='0' && input[i+1]<='7') continue;
+            if ((input[i]=='x' || input[i]=='b') &&
+                std::isxdigit(static_cast<unsigned char>(input[i+1]))) continue;
+        }
         int pos=int(i+item.input.size()-input.size());
         item.input.insert(pos,1,'*');
         for (int& bar:item.fraction_bars) if (bar>=pos) ++bar;

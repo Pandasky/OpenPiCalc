@@ -398,6 +398,12 @@ inline const char* check_draft_operators() {
         ed.press("Enter");
         if (ed.error || ed.result!="true" || ed.history.size()!=2) return "signed quotient resubmission";
     }
+    {
+        ui::Editor ed;
+        for (auto k:{"1","/","0","o","1","0","Enter"}) ed.press(k);
+        if (ed.error || ed.result!="1/8" || ed.history.back().input!="1/0o10")
+            return "octal divisor";
+    }
     ui::Editor ed;
     for (auto k:{"9","/","3","/","2","Left","Left","Del","Enter"}) ed.press(k);
     if (!ed.error || ed.result!="Check //" || ed.input!="9//2" || ed.cursor!=2 ||
