@@ -220,7 +220,7 @@ struct Typesetter {
         } else parts.push_back(id);
     }
 
-    void wrap(int id,int width,int size) {
+    void wrap(int id,int width,int size,bool editing) {
         std::vector<int> parts;
         collect_parts(id,parts);
         // Keep templates intact. If a template alone exceeds the viewport, expose
@@ -228,10 +228,16 @@ struct Typesetter {
         const bool linear=std::any_of(parts.begin(),parts.end(),[&](int part) {
             return boxes[part].w>width;
         });
+        std::bitset<Editor::limit+1> tappable;
         if (linear) {
             view.literal=true;
             if (!output) {
                 place(id,0,0);
+                // Text wrapping exposes sqrt(, ^( and )/(. Keep the original
+                // field boundaries even when the keyboard changes the width.
+                if (editing && s.size()<=Editor::limit)
+                    for (const auto& stop:view.stops)
+                        if (stop.tappable) tappable.set(stop.offset);
                 view.stops.clear();
                 view.marks.clear();
             }
@@ -287,6 +293,8 @@ struct Typesetter {
         if (linear) {
             // Retain field navigation, with the visible delimiters marking the fields.
             for (auto& f:view.fields) f.width=0;
+            if (tappable.any())
+                for (auto& stop:view.stops) stop.tappable=tappable[stop.offset];
         }
     }
     void stroke(int x,int y,int dx,int dy,int source) {
@@ -479,16 +487,17 @@ bool restore_fractions(std::string& text,std::vector<int>& bars) {
 Layout layout(std::string_view text,bool result,int font_px,const std::vector<int>* fraction_bars,
               bool stack_linear,int max_width) {
     Typesetter t{text,result,fraction_bars,stack_linear};
+    const bool editing=!result && !stack_linear && fraction_bars;
     int id=t.parse(0,int(text.size()),font_px);
     if (max_width>0 && t.boxes[id].w>max_width) {
-        t.wrap(id,max_width,font_px);
+        t.wrap(id,max_width,font_px,editing);
     } else {
         t.place(id,0,0);
         t.view.width=t.boxes[id].w;
         t.view.above=t.boxes[id].up;
         t.view.below=t.boxes[id].down;
     }
-    if (!result && !stack_linear && fraction_bars) t.mark_runs();
+    if (editing) t.mark_runs();
     return std::move(t.view);
 }
 bool Layout::same_run(int begin,int end) const {

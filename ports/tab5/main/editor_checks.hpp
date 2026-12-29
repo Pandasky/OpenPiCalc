@@ -694,6 +694,23 @@ inline const char* check_expand_recall(int width,int height) {
 }
 
 inline const char* check_long_draft(int width,int height) {
+    // The narrow draft exposes source syntax. The slash is part of the
+    // template and only the two fields can receive the next digit.
+    {
+        ui::Editor draft;
+        draft.press("Frac");
+        draft.press(std::string(28,'1'));
+        draft.press("Next"); draft.press("4");
+        const int bar=draft.fraction_bars.front();
+        const auto text=draft.draft_layout(720-2*ui::Worksheet::margin);
+        const auto gap=text.caret(bar+1);
+        draft.cursor=text.hit(gap.x,gap.y);
+        if (!text.literal || draft.cursor!=bar+2) return "wrapped denominator tap";
+        draft.press("5");
+        const auto math=draft.draft_layout(1280-2*ui::Worksheet::margin);
+        if (math.literal || math.caret(draft.cursor).y<=0 || draft.input.substr(bar)!="/(54)")
+            return "denominator after rotation";
+    }
     ui::Editor editor;
     for (auto key:{"1","0","Power","6","0","Enter"}) editor.press(key);
     if (editor.error || editor.result!="1"+std::string(60,'0')) return "exact long integer";

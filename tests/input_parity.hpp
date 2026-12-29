@@ -552,6 +552,73 @@ void radical_drag_checks() {
     }
 }
 
+void wrapped_caret_checks() {
+    const std::string digits=std::string(26,'0')+"54";
+    auto tap_offset=[](Calculator& c,int offset) {
+        const auto sheet=compose(c.ed,tall.width,tall.paper_height());
+        const auto& line=row(sheet,RowKind::draft);
+        const auto where=line.math.caret(offset);
+        check(line.math.literal,"portrait shows the overwide template as text");
+        c.route.tap(sheet,line.x+where.x,line.axis+where.y);
+    };
+    for (bool physical:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        ed.press("Frac"); type(ed,digits); ed.press("Next"); ed.press("4");
+        const auto original=ed.input;
+        const int bar=ed.fraction_bars.front();
+        tap_offset(c,bar); // after numerator ')'
+        check(ed.cursor==bar-1,"tap before wrapped slash stays in numerator");
+        tap_offset(c,bar+1); // before denominator '('
+        check(ed.cursor==bar+2,"tap after wrapped slash enters denominator");
+        if (physical) c.press(0x85);
+        else c.tap(tall.key(3,1,5));
+        const auto wide_draft=ed.draft_layout(wide.width-2*Worksheet::margin);
+        check(!wide_draft.literal && ed.input=="("+digits+")/(54)" &&
+              fraction_spans(ed.input,ed.fraction_bars).size()==1 &&
+              wide_draft.caret(ed.cursor).y>0,"insert 5 into the denominator after rotation");
+        c.tap(tall.tab(3));
+        check(ed.cursor==bar+2 && ed.input==original && ed.fraction_bars.front()==bar,
+              "undo restores the legal denominator position");
+        c.chord(0xc0,0xa6);
+        c.enter(physical);
+        check(!ed.error && ed.result=="1" && ed.history.size()==1,
+              "redo keeps both parts of the fraction through submission");
+    }
+    // Compare every source boundary with the structured display, including
+    // the shared opening parenthesis in sqrt followed directly by Frac.
+    for (int pattern=0;pattern<5;++pattern) {
+        Calculator c;
+        auto& ed=c.ed;
+        if (pattern==0 || pattern==1) ed.press("sqrt");
+        if (pattern==2) type(ed,"sqrt");
+        if (pattern==3) { ed.press("2"); ed.press("Power"); }
+        if (pattern==4) { ed.press("logBase"); ed.press("2"); ed.press("Next"); }
+        if (pattern==1 || pattern==2) ed.press("Frac");
+        ed.press(std::string(pattern==3 ? 38 : 28,'1'));
+        if (pattern==1 || pattern==2) { ed.press("Next"); ed.press("4"); }
+        const auto narrow=ed.draft_layout(tall.width-2*Worksheet::margin);
+        const auto full=ed.draft_layout(wide.width-2*Worksheet::margin);
+        check(narrow.literal && !full.literal,"switch from text back to mathematical layout");
+        check(std::all_of(narrow.stops.begin(),narrow.stops.end(),[&](const auto& stop) {
+            int pos=narrow.hit(stop.x,stop.y);
+            const auto target=full.caret(pos);
+            return target.tappable && target.offset==pos;
+        }),"every wrapped tap lands at a visible math caret");
+        if (pattern==0) {
+            tap_offset(c,2);
+            check(ed.cursor==0,"tap on the left of sqrt places caret before the radical");
+            c.press(0x82);
+            check(ed.input=="2sqrt("+std::string(28,'1')+")","rotation cannot split a radical name");
+            c.chord(0xc0,0xc2);
+            tap_offset(c,4);
+            check(ed.cursor==5,"tap on the right of sqrt enters the radicand");
+            c.press(0xa0);
+            check(ed.cursor==int(ed.input.size()),"Tab exits the wrapped radical after docking");
+        }
+    }
+}
+
 void wrapped_fraction_checks() {
     std::string numerator="9";
     for (int i=0;i<13;++i) numerator+="+0";
@@ -602,6 +669,7 @@ void wrapped_fraction_checks() {
 }
 
 void checks() {
+    wrapped_caret_checks();
     wrapped_fraction_checks();
     draft_checks();
     radical_drag_checks();
