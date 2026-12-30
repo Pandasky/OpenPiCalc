@@ -231,6 +231,26 @@ size_t math_token_end(std::string_view text,size_t start) {
     return scan_token(text,start).end;
 }
 
+bool MathLetters::italic_at(size_t offset) {
+    if (offset>=text.size() || !std::isalpha(static_cast<unsigned char>(text[offset]))) return false;
+    // In a two-argument log the base is drawn before its earlier argument.
+    if (offset<begin) begin=end=0;
+    if (offset>=end) {
+        do {
+            begin=end;
+            end=math_token_end(text,begin);
+            // Keep a pending radix prefix upright before the first digit arrives.
+            if (begin+2==text.size() && text[begin]=='0' &&
+                std::string_view("xbo").find(text[begin+1])!=text.npos) end=text.size();
+        } while (offset>=end);
+        const auto word=text.substr(begin,end-begin);
+        variable=name_start(text[begin]) && (end==text.size() || text[end]!='(') &&
+            !function_named(word) && word!="pi" && word!="true" && word!="false" &&
+            word!="undef" && word!="infinity";
+    }
+    return variable;
+}
+
 // A template action supplies the exact function name. Include a visible
 // multiplication sign in that same edit only if the boundary would be lost.
 static bool needs_product_sign(const std::string& input,size_t at,const std::string& call) {

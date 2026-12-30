@@ -21,6 +21,18 @@ inline bool uses_math_characters(std::string_view text) {
 // Submission and layout must agree on whether a sign belongs to a number.
 size_t math_token_end(std::string_view text,size_t start);
 
+// Resolve style from the original expression, even when display order changes.
+// The same cursor handles long answers without a per-character style array.
+class MathLetters {
+public:
+    explicit MathLetters(std::string_view source) : text(source) {}
+    bool italic_at(size_t offset);
+private:
+    std::string_view text;
+    size_t begin=0,end=0;
+    bool variable=false;
+};
+
 struct FractionSpan { int begin,bar,end; };
 std::vector<FractionSpan> fraction_spans(std::string_view text,const std::vector<int>& bars);
 std::string_view function_before(std::string_view text,int open);
@@ -150,7 +162,9 @@ struct Bounds {
 };
 
 struct Mark {
-    enum Kind : unsigned char { letter, dot, times, line, slot } kind;
+    enum Kind : unsigned char { letter, dot, times, line, slot };
+    Kind kind:7;
+    bool italic:1; // Shares the type byte to keep the per-mark storage unchanged.
     char character;
     unsigned char run=0; // Zero identifies structural characters outside editable runs.
     unsigned char hook_left=0; // Rising stroke of a radical: distance to the hook's left edge.
@@ -168,7 +182,7 @@ struct Mark {
         return kind==letter || kind==dot || kind==times || (kind==line && (h==0 || hook_left));
     }
     Mark(Kind k,int x,int y,int w,int h,int font,char c,int offset=-1)
-        : kind(k),character(c),x(x),y(y),w(w),h(h),font_px(font),source(offset) {}
+        : kind(k),italic(false),character(c),x(x),y(y),w(w),h(h),font_px(font),source(offset) {}
 };
 
 struct Stop { int offset, x, y, height; bool tappable; };

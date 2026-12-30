@@ -152,6 +152,44 @@ void draw_times(int cx,int cy,int radius,uint32_t color) {
         screen.drawLine(cx-radius,cy+radius+offset,cx+radius,cy-radius+offset,color);
     }
 }
+// Keep the worksheet's hit boxes and caret advances independent of font bearings.
+// GFX scans the whole face for its metrics, so do this just once per font.
+struct MathFace {
+    const lgfx::GFXfont& font;
+    lgfx::FontMetrics metrics{};
+    explicit MathFace(const lgfx::GFXfont& f) : font(f) { font.getDefaultMetric(&metrics); }
+};
+void draw_math_char(char ch,bool italic,int x,int y,int w,int h,uint32_t color) {
+    if (ch=='+' || ch=='-' || ch=='=') {
+        const int radius=h/4, thick=std::max(2,h/12);
+        const int cx=x+w/2, cy=y+h/2, gap=ch=='=' ? h/8 : 0;
+        screen.fillRect(cx-radius,cy-gap-thick/2,2*radius,thick,color);
+        if (ch=='=') screen.fillRect(cx-radius,cy+gap-thick/2,2*radius,thick,color);
+        if (ch=='+') screen.fillRect(cx-thick/2,cy-radius,thick,2*radius,color);
+        return;
+    }
+    static MathFace upright(lgfx::fonts::FreeSerif18pt7b);
+    static MathFace slanted(lgfx::fonts::FreeSerifItalic18pt7b);
+    auto& face=italic ? slanted : upright;
+    const auto code=static_cast<unsigned char>(ch);
+    if (code<face.font.first || code>face.font.last) {
+        char glyph[]={ch,0};
+        label(screen,glyph,x,y,h/8.0f,color);
+        return;
+    }
+    const auto& glyph=face.font.glyph[code-face.font.first];
+    if (!glyph.width) return;
+    lgfx::TextStyle style;
+    style.fore_rgb888=style.back_rgb888=color; // transparent over selection or field fill
+    // Both faces fit a common 34-pixel line with a baseline at three quarters.
+    // Leave the last two columns clear for the insertion caret.
+    style.size_y=h/34.0f;
+    style.size_x=std::min(h/30.0f,float(w-3)/glyph.width);
+    const int sx=int(style.size_x*65536);
+    const int left=x+(w-((glyph.width*sx)>>16))/2-((glyph.xOffset*sx)>>16);
+    int32_t filled=0;
+    face.font.drawChar(&screen,left,y+3*h/4,code,&style,&face.metrics,filled);
+}
 void draw_layout(const Layout& view,int x,int y,uint32_t color) {
     for (const auto& mark:view.marks) {
         int px=x+mark.x, py=y+mark.y;
@@ -161,16 +199,14 @@ void draw_layout(const Layout& view,int x,int y,uint32_t color) {
             screen.fillCircle(px+mark.w/2,py+mark.h/2,std::max(2,mark.font_px/10),color);
         else if (mark.kind==Mark::line) screen.drawLine(px,py,px+mark.w,py+mark.h,color);
         else if (mark.kind==Mark::slot) screen.drawRect(px,py,mark.w,mark.h,dim);
-        else {
-            char glyph[]={mark.character,0};
-            label(screen,glyph,px,py,mark.font_px/8.0f,color);
-        }
+        else draw_math_char(mark.character,mark.italic,px,py,mark.w,mark.h,color);
     }
 }
 void draw_plain(const SheetLine& line,int axis,uint32_t color) {
     std::string_view text=line.kind==RowKind::message ? std::string_view(editor.result)
         : line.kind==RowKind::progress ? editor.submission_message()
         : std::string_view(editor.history[line.index].answer);
+    MathLetters letters(text);
     const int size=line.math.plain_size, step=(6*size+4)/8;
     for (const auto& row:line.math.rows) {
         if (axis+row.bottom<=view().bar()) continue;
@@ -185,6 +221,8 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
                 screen.drawLine(x+8,y+size-2,x+14,y+1,color);
                 screen.drawFastHLine(x+14,y+1,step-14,color);
             } else if (text[i]=='*') screen.fillCircle(x+step/2,y+size/2,std::max(2,size/10),color);
+            else if (line.kind==RowKind::answer)
+                draw_math_char(text[i],letters.italic_at(i),x,y,step,size,color);
             else {
                 char glyph[]={text[i],0};
                 label(screen,glyph,x,y,size/8.0f,color);
@@ -370,8 +408,8 @@ void draw_key(int row,int col,bool dim_enter) {
     const uint32_t fill=enter ? (dim_enter ? disabled_fill : accent) : 0x273d49u;
     screen.fillRoundRect(x,y,kw,kh,8,fill);
     int cx=x+kw/2, cy=y+kh/2;
-    if (std::strcmp(key,"x")==0) {
-        // Curved italic x for the two letter keys only. XBM rows, low bit first.
+    if (keys.page()==Keyboard::Page::numbers && std::strcmp(key,"x")==0) {
+        // Keep the shortcut distinct from multiplication. ABC uses its regular x.
         static constexpr uint8_t glyph[]={
             0xf0,0x01,0x00, 0xf8,0x03,0x7c,
             0xfc,0x07,0xfe, 0x3e,0x07,0xff,

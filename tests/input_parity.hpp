@@ -349,6 +349,51 @@ void undo_packet_checks() {
     check(c.ed.history.empty() && c.ed.input.empty(),"repeated Y redoes the deletion with no draft");
 }
 
+std::string italic_letters(const Layout& math) {
+    std::string result;
+    for (const auto& mark:math.marks)
+        if (mark.italic) result+=mark.character;
+    return result;
+}
+
+void math_type_checks() {
+    check(italic_letters(layout("0xFE+0o10+0b11+1e-2+.5E+2+10x"))=="x",
+          "radix digits and scientific exponents stay upright next to a variable");
+    check(italic_letters(layout("0x")).empty() && italic_letters(layout("x0x"))=="xx",
+          "a pending prefix stays upright without splitting a longer identifier");
+    check(italic_letters(layout("exp(x)+sin(y)+cos(z)+f(t)+pi"))=="xyzt",
+          "function names stay upright while their arguments are italic");
+    check(italic_letters(layout("log(x,y)+x^2+sqrt(a/b)"))=="yxxab",
+          "italic variables follow display order across a log base, power and radical");
+    check(italic_letters(layout("x1e+myexp+foo_bar"))=="xemyexpfoobar" &&
+          italic_letters(layout("true+false+undef+infinity",true)).empty(),
+          "variable letters keep their own style and status words stay upright");
+    check(italic_letters(layout("\"x\"+`name`+x",true))=="x","quoted text stays upright");
+
+    Editor ed;
+    type(ed,"x+exp(x)+0x2*x");
+    auto narrow=ed.draft_layout(96);
+    auto wide=ed.draft_layout(1200);
+    check(!narrow.rows.empty() && italic_letters(narrow)=="xxx" && italic_letters(wide)=="xxx",
+          "wrapping a function or prefix preserves the variable style");
+    for (const auto& m:narrow.marks) if (m.italic) {
+        const auto caret=narrow.caret(m.source);
+        check(m.x==caret.x && m.y+m.h/2==caret.y && narrow.hit(m.x+1,caret.y)==m.source,
+              "italic letter stays in its original caret and hit cell");
+    }
+    std::string answer(138,'7');
+    answer+="+0xFE+exp(x)+y";
+    ed.history.emplace_back("x",answer);
+    auto page=compose(ed,720,1100);
+    const auto& plain=row(page,RowKind::answer).math;
+    MathLetters letters(answer);
+    std::string vars;
+    for (const auto& line:plain.rows)
+        for (int i=line.begin;i<line.end;++i) if (letters.italic_at(i)) vars+=answer[i];
+    check(plain.plain_size && plain.rows.size()>1 && vars=="xy",
+          "long answer styling spans rows without allocating glyphs for the whole result");
+}
+
 void letter_x_checks() {
     // The same draft uses x as part of a prefix and as a variable, with a real product between.
     enum class Route { numbers, letters, physical };
@@ -370,6 +415,17 @@ void letter_x_checks() {
               letters(draft)=="0x2x","prefix and variable x stay distinct from the multiplication key");
         c.enter(physical);
         check(c.ed.result=="2*x" && c.ed.history.size()==1,"hexadecimal coefficient multiplies symbolic x");
+        auto sheet=compose(c.ed,physical ? 1280 : 720,540);
+        check(italic_letters(draft)=="x" && draft.marks.at(4).italic &&
+              italic_letters(row(sheet,RowKind::expression).math)=="x" &&
+              italic_letters(row(sheet,RowKind::answer).math)=="x",
+              "draft, original and answer distinguish the variable from the radix prefix");
+        c.select_original(physical);
+        c.enter(physical);
+        const auto recalled=c.ed.draft_layout();
+        check(c.ed.input=="0x2*x" && recalled.marks.at(3).kind==Mark::dot &&
+              !recalled.marks.at(1).italic && recalled.marks.at(4).italic && c.ed.history.size()==1,
+              "recalling the product keeps a dot and the two x roles without re-evaluation");
     }
 }
 
@@ -742,6 +798,7 @@ void checks() {
     shortcut_checks();
     held_shortcut_checks();
     undo_packet_checks();
+    math_type_checks();
     letter_x_checks();
     coefficient_checks();
     template_checks();

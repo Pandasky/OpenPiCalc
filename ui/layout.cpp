@@ -605,6 +605,9 @@ Layout layout(std::string_view text,bool result,int font_px,const std::vector<in
         t.view.above=t.boxes[id].up;
         t.view.below=t.boxes[id].down;
     }
+    MathLetters letters(text);
+    for (auto& m:t.view.marks)
+        if (m.kind==Mark::letter) m.italic=letters.italic_at(m.source);
     if (editing) t.mark_runs();
     return std::move(t.view);
 }
