@@ -349,6 +349,30 @@ void undo_packet_checks() {
     check(c.ed.history.empty() && c.ed.input.empty(),"repeated Y redoes the deletion with no draft");
 }
 
+void letter_x_checks() {
+    // The same draft uses x as part of a prefix and as a variable, with a real product between.
+    enum class Route { numbers, letters, physical };
+    for (auto route:{Route::numbers,Route::letters,Route::physical}) {
+        Calculator c;
+        const bool physical=route==Route::physical;
+        if (physical) {
+            for (auto code:{0x8a,0xc3,0x82,0x98,0xc3}) c.press(code); // 0x2*x
+        } else {
+            auto key=[&](int r,int col) { c.tap(tall.key(r,col,c.keys.columns())); };
+            auto x=[&] {
+                if (route==Route::numbers) key(1,0);
+                else { c.tap(tall.tab(1)); key(3,5); c.tap(tall.tab(0)); }
+            };
+            key(5,0); x(); key(4,1); key(3,3); x();
+        }
+        const auto draft=c.ed.draft_layout();
+        check(c.ed.input=="0x2*x" && c.ed.cursor==5 && draft.marks.at(3).kind==Mark::times &&
+              letters(draft)=="0x2x","prefix and variable x stay distinct from the multiplication key");
+        c.enter(physical);
+        check(c.ed.result=="2*x" && c.ed.history.size()==1,"hexadecimal coefficient multiplies symbolic x");
+    }
+}
+
 void coefficient_checks() {
     for (bool physical:{false,true}) for (bool log:{false,true})
     for (std::string prefix:{"1e2","0x2"}) {
@@ -718,6 +742,7 @@ void checks() {
     shortcut_checks();
     held_shortcut_checks();
     undo_packet_checks();
+    letter_x_checks();
     coefficient_checks();
     template_checks();
     fraction_boundary_checks();
