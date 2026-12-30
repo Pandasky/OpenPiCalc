@@ -358,6 +358,13 @@ inline const char* check_catalog() {
         return "hexadecimal radical coefficient";
     for (auto key:{"0","b","1","0","logBase","2","Next","8","Next","Enter"}) ed.press(key);
     if (ed.error || ed.result!="6") return "binary log coefficient";
+    const auto count=ed.history.size();
+    for (auto key:{"0","x","2","a","c","o","s","(","0",")","Enter"}) ed.press(key);
+    if (!ed.error || ed.result!="Insert a multiplication sign" || ed.input!="0x2acos(0)" ||
+        ed.history.size()!=count) return "ambiguous hexadecimal call";
+    for (auto key:{"Clear","0","x","2","a","cos","0","Enter"}) ed.press(key);
+    if (ed.error || ed.result!="42" || ed.history.back().input!="0x2a*cos(0)")
+        return "explicit hexadecimal product";
     return nullptr;
 }
 

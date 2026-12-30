@@ -176,59 +176,83 @@ static bool name_start(char c) {
     return std::isalpha(static_cast<unsigned char>(c)) || c=='_';
 }
 
+struct TokenBoundary {
+    size_t end;
+    bool ambiguous_call=false;
+};
+
 // Match the integer prefixes in Giac's lexer without converting the value.
 // A following name starts a fresh token, just as it does after a decimal.
-static size_t prefixed_integer_end(std::string_view text,size_t start) {
-    if (start+2>=text.size() || text[start]!='0') return start;
+static TokenBoundary prefixed_integer(std::string_view text,size_t start) {
+    if (start+2>=text.size() || text[start]!='0') return {start};
     std::string_view digits;
     switch (text[start+1]) {
         case 'b': digits="01"; break;
         case 'o': digits="01234567"; break;
         case 'x': digits="0123456789abcdefABCDEF"; break;
-        default: return start;
+        default: return {start};
     }
     size_t end=start+2;
     while (end<text.size() && digits.find(text[end])!=digits.npos) ++end;
-    if (end==start+2) return start;
+    if (end==start+2) return {start};
     // Several catalog names start with hexadecimal digits (cos, exp, diff).
-    // Only split a call when its name has one possible boundary. Keep other
-    // suffixes intact for Giac, including user names and ambiguous calls.
+    // For 0x2acos(0), both 0x2 * acos(0) and 0x2a * cos(0) are valid.
+    // Preserve the complete token until the user supplies a multiplication sign.
     if (text[start+1]=='x' && end<text.size() && name_start(text[end])) {
         size_t last=end+1;
         while (last<text.size() && (name_start(text[last]) || tokens::digit(text,last))) ++last;
-        if (last<text.size() && text[last]!='(') return last;
+        if (last<text.size() && text[last]!='(') return {last};
         size_t boundary=last;
         for (size_t i=start+3;i<=end;++i) {
             if (!function_named(text.substr(i,last-i))) continue;
-            if (boundary!=last) return last;
+            if (boundary!=last) return {last,last<text.size()};
             boundary=i;
         }
-        return boundary;
+        return {boundary};
     }
-    return end;
+    return {end};
 }
 
-size_t math_token_end(std::string_view text,size_t start) {
-    if (start>=text.size()) return text.size();
+static TokenBoundary scan_token(std::string_view text,size_t start) {
+    if (start>=text.size()) return {text.size()};
     if (tokens::digit(text,start)) {
-        const auto end=prefixed_integer_end(text,start);
-        return end!=start ? end : tokens::decimal(text,start).end;
+        auto integer=prefixed_integer(text,start);
+        if (integer.end!=start) return integer;
+        return {tokens::decimal(text,start).end};
     }
-    if (text[start]=='"' || text[start]=='`') return tokens::quoted_end(text,start);
+    if (text[start]=='"' || text[start]=='`') return {tokens::quoted_end(text,start)};
     size_t i=start+1;
     if (name_start(text[start]))
         while (i<text.size() && (name_start(text[i]) || tokens::digit(text,i))) ++i;
-    return i;
+    return {i};
+}
+
+size_t math_token_end(std::string_view text,size_t start) {
+    return scan_token(text,start).end;
+}
+
+// A template action supplies the exact function name. Include a visible
+// multiplication sign in that same edit only if the boundary would be lost.
+static bool needs_product_sign(const std::string& input,size_t at,const std::string& call) {
+    if (at<3 || input.rfind("0x",at-3)==input.npos) return false;
+    const auto candidate=input.substr(0,at)+call;
+    for (size_t start=0;start<at;) {
+        const auto token=scan_token(candidate,start);
+        if (token.ambiguous_call && token.end>at) return true;
+        start=token.end;
+    }
+    return false;
 }
 
 // Expand numeric coefficients only on submission. Preserve names (x2y),
 // scientific notation and offsets of structured fractions in the saved copy.
-static Calculation submitted_expression(const std::string& input,const std::vector<int>& bars) {
-    Calculation item{input,{},bars};
+static bool expand_coefficients(const std::string& input,Calculation& item) {
     size_t i=0;
     while (i<input.size()) {
         const size_t start=i;
-        i=math_token_end(input,start);
+        const auto token=scan_token(input,start);
+        if (token.ambiguous_call) return false;
+        i=token.end;
         if (input[start]<'0' || input[start]>'9' || i==input.size() || !name_start(input[i])) continue;
         // Leave malformed binary literals such as 0b2 to Giac as before.
         if (i==start+1 && input[start]=='0' && input[i]=='b' && i+1<input.size() &&
@@ -237,7 +261,7 @@ static Calculation submitted_expression(const std::string& input,const std::vect
         item.input.insert(pos,1,'*');
         for (int& bar:item.fraction_bars) if (bar>=pos) ++bar;
     }
-    return item;
+    return true;
 }
 
 // Giac accepts ** as a power. Normalize only the display copy, after building
@@ -575,7 +599,7 @@ static bool cuts_exponent(std::string_view source,size_t begin,size_t end) {
             continue;
         }
         // An e inside a hexadecimal integer is a digit, never an exponent.
-        if (const auto next=prefixed_integer_end(source,i); next!=i) {
+        if (const auto next=prefixed_integer(source,i).end; next!=i) {
             i=next;
             continue;
         }
@@ -723,7 +747,12 @@ std::optional<std::string> Editor::begin_submission(bool approximate) {
             error=true;
             return std::nullopt;
         }
-        auto item=submitted_expression(input,fraction_bars);
+        Calculation item{input,{},fraction_bars};
+        if (!expand_coefficients(input,item)) {
+            result="Insert a multiplication sign";
+            error=true;
+            return std::nullopt;
+        }
         if (item.input.size()>limit) {
             result="Input limit: 128 characters";
             error=true;
@@ -912,6 +941,9 @@ void Editor::press(const std::string& key) {
             insert += "()";
             back = 1;
         }
+        if (function_named(key) && needs_product_sign(input,
+                draft_selection ? draft_selection->begin() : cursor,insert))
+            insert.insert(0,1,'*');
         size_t history_prefix=0;
         if (input.empty() && latest_large && !error && !result.empty() &&
             (key=="+" || key=="*" || key=="/" || key=="^" || key=="Power")) {

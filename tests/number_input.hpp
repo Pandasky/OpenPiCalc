@@ -182,10 +182,10 @@ void prefixed_coefficients() {
         ed.press("Enter");
         check(!ed.error && ed.result==value,formula);
     }
-    for (const std::string text:{"0x2acos(0)","0x2cosine(0)","x0x2sqrt(9)","0xfacefoo"}) {
+    for (const std::string text:{"0x2cosine(0)","x0x2sqrt(9)","0xfacefoo"}) {
         Editor ed;
         type(ed,text);
-        check(ed.begin_submission(false)==text,"do not split ambiguous or unknown hexadecimal suffixes");
+        check(ed.begin_submission(false)==text,"do not split unknown hexadecimal suffixes");
     }
     for (const std::string prefix:{"0b10","0o2","0x2","0xA","0x1e2"}) {
         const int value=prefix=="0xA" ? 10 : prefix=="0x1e2" ? 482 : 2;
@@ -218,6 +218,89 @@ void prefixed_coefficients() {
         ed.press("Enter");
         check(!ed.error && ed.result=="3/2","the recalled fraction still multiplies the radical");
     }
+}
+
+void ambiguous_hex_calls() {
+    for (auto submit:{"Enter","Approx"}) {
+        for (auto text:{"0x2acos(0)","1+0x2asin(1)","sqrt(0x2atan(0))","0xfaceacos(0)"}) {
+            Editor ed;
+            type(ed,"7"); ed.press("Enter");
+            type(ed,text);
+            const auto before=ed.input;
+            const int cursor=ed.cursor;
+            ed.press(submit);
+            check(ed.error && ed.result=="Insert a multiplication sign" && ed.input==before &&
+                  ed.cursor==cursor && !ed.busy() && ed.history.size()==1 &&
+                  openpicalc::Session::current().evaluate("ans()").text=="7",
+                  "ambiguous hexadecimal calls leave both the draft and previous answer intact");
+        }
+    }
+    for (bool physical:{false,true}) for (bool inverse:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        const std::string prefix=inverse ? "0x2" : "0x2a";
+        const std::string formula=prefix+(inverse ? "*acos(0)" : "*cos(0)");
+        const auto expected=openpicalc::Session::current().evaluate(formula);
+        type(ed,"0x2acos(0)");
+        c.enter(physical);
+        check(ed.error && ed.result=="Insert a multiplication sign" && !ed.can_redo(),
+              "both Enter paths request an explicit sign");
+        for (int pos=ed.cursor;pos>int(prefix.size());--pos) ed.press("Left");
+        if (physical) c.press(0x98);
+        else c.tap(tall.key(3,3,5));
+        check(!ed.error && ed.input==formula,"the user decides which side of a gets the sign");
+        ed.press("Undo");
+        check(ed.input=="0x2acos(0)" && ed.cursor==int(prefix.size()),"undo removes just the inserted sign");
+        ed.press("Redo"); c.enter(physical);
+        check(expected.ok && !ed.error && ed.result==expected.text && ed.history.size()==1,
+              "corrected input matches the explicit product in Giac");
+
+        type(ed,prefix);
+        if (physical) {
+            c.chord(0xc0,0xb9);
+            c.press(inverse ? 0xb2 : 0xc4); // first A or C entry
+            c.press(0xcb); c.press(0xbd); // acos or cos
+        } else {
+            c.tap(tall.tab(2));
+            c.tap(tall.key(inverse ? 3 : 0,inverse ? 0 : 4,5));
+        }
+        const auto empty=prefix+(inverse ? "*acos()" : "*cos()");
+        check(!ed.error && ed.input==empty && ed.cursor==int(empty.size())-1 && ed.history.size()==1,
+              "the catalog inserts a single unambiguous template and focuses its argument");
+        ed.press("Undo");
+        check(ed.input==prefix && ed.cursor==int(prefix.size()),"one undo removes the template with its sign");
+        ed.press("Redo"); ed.press("0"); ed.press("Next");
+        check(ed.input==formula && ed.cursor==int(formula.size()),"typed and catalog products are identical");
+        c.enter(physical);
+        c.select_original(physical); c.enter(physical);
+        check(ed.input==formula && ed.history.size()==2,"recall preserves the chosen function");
+        c.enter(physical);
+        check(!ed.error && ed.result==expected.text && ed.history.size()==3,
+              "recalculation preserves the explicit product");
+    }
+    for (const std::string text:{"x0x2acos(0)","0x2cosine(1)","\"0x2acos(0)\"","`0x2acos(0)`"}) {
+        Editor ed;
+        type(ed,text);
+        check(ed.begin_submission(false)==text,"quoted text and unrelated identifiers are not ambiguous products");
+    }
+    for (const std::string name:{"cos","sin","tan"}) {
+        for (bool inverse:{false,true}) {
+            Editor ed;
+            const std::string number=inverse ? "0x2" : "0x2a";
+            const auto fn=inverse ? "a"+name : name;
+            type(ed,"1+"+number);
+            ed.press(fn);
+            check(ed.input=="1+"+number+"*"+fn+"()" && ed.cursor==int(ed.input.size())-1,
+                  "a catalog choice identifies the function after a hexadecimal digit");
+        }
+    }
+    Editor full;
+    type(full,std::string(118,'1')+"+0x2");
+    full.press("acos");
+    check(full.error && full.input.size()==122 && full.cursor==122,
+          "the added multiplication sign counts toward the input limit");
+    full.press("Undo");
+    check(full.input.size()==121,"an over-limit template leaves no undo step");
 }
 
 void scientific() {
@@ -328,6 +411,7 @@ void checks() {
     integers();
     octal_prefix();
     prefixed_coefficients();
+    ambiguous_hex_calls();
     fraction_recall_limits();
     signed_quotients();
     scientific();
