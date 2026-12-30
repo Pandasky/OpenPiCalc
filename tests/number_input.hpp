@@ -172,6 +172,54 @@ void octal_prefix() {
     }
 }
 
+void prefixed_coefficients() {
+    for (auto [formula,value]:{std::pair{"0x2cos(0)","2"},{"0x2exp(0)","2"},
+                               {"0x2abs(-5)","10"},{"0x2diff(3*x,x)","6"},
+                               {"0xface","64206"},{"0x1e2","482"},{"0x2a*cos(0)","42"},
+                               {"0x2asqrt(9)","126"},{"0x2floor(9.1)","18"}}) {
+        Editor ed;
+        type(ed,formula);
+        ed.press("Enter");
+        check(!ed.error && ed.result==value,formula);
+    }
+    for (const std::string text:{"0x2acos(0)","0x2cosine(0)","x0x2sqrt(9)","0xfacefoo"}) {
+        Editor ed;
+        type(ed,text);
+        check(ed.begin_submission(false)==text,"do not split ambiguous or unknown hexadecimal suffixes");
+    }
+    for (const std::string prefix:{"0b10","0o2","0x2","0xA","0x1e2"}) {
+        const int value=prefix=="0xA" ? 10 : prefix=="0x1e2" ? 482 : 2;
+        for (const std::string call:{"sqrt(9)","log(100)","log(8,2)"}) {
+            Editor ed;
+            type(ed,prefix+call);
+            if (call=="sqrt(9)") {
+                auto draft=ed.draft_layout();
+                check(letters(draft)==prefix+"9" && draft.fields.size()==1,
+                      "the radical starts immediately after the complete integer");
+            }
+            ed.press("Enter");
+            auto expected=std::to_string(value*(call=="log(100)" ? 2 : 3));
+            check(!ed.error && ed.result==expected && std::string_view(ed.history.back().input)==prefix+"*"+call,
+                  "a prefixed integer is one coefficient before a typed call");
+            ed.recall(0,false);
+            ed.press("Enter");
+            check(!ed.error && ed.result==expected && ed.history.size()==2,
+                  "a recalled prefixed coefficient keeps the same result");
+        }
+    }
+    for (const std::string prefix:{"0b10","0o2","0x2"}) {
+        Editor ed;
+        type(ed,"1/"+prefix);
+        for (auto k:{"sqrt","9","Next","Enter"}) ed.press(k);
+        check(!ed.error && ed.result=="3/2","the next radical stays outside the linear divisor");
+        ed.recall(0,false);
+        check(ed.input=="(1)/("+prefix+")*sqrt(9)" && ed.fraction_bars==std::vector<int>{3},
+              "only the integer is under the recalled fraction bar");
+        ed.press("Enter");
+        check(!ed.error && ed.result=="3/2","the recalled fraction still multiplies the radical");
+    }
+}
+
 void scientific() {
     // Number boundaries are determined from the source, including text outside
     // the highlight. The same letters in a name, hex literal or 2*e stay usable.
@@ -279,6 +327,7 @@ void signed_quotients() {
 void checks() {
     integers();
     octal_prefix();
+    prefixed_coefficients();
     fraction_recall_limits();
     signed_quotients();
     scientific();

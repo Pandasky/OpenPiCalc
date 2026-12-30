@@ -350,47 +350,53 @@ void undo_packet_checks() {
 }
 
 void coefficient_checks() {
-    for (bool physical:{false,true}) for (bool log:{false,true}) {
+    for (bool physical:{false,true}) for (bool log:{false,true})
+    for (std::string prefix:{"1e2","0x2"}) {
         Calculator c;
         auto& ed=c.ed;
         auto key=[&](int r,int col) { c.tap(tall.key(r,col,c.keys.columns())); };
         if (physical) {
-            c.press(0x81); c.press(0xa3); c.press(0x82); // 1e2
+            if (prefix=="1e2") { c.press(0x81); c.press(0xa3); }
+            else { c.press(0x8a); c.press(0xc3); } // 0x
+            c.press(0x82);
             c.chord(0xc0,0xb9);
             c.press(log ? 0xba : 0xb3); // L or S
             for (int i=0;i<(log ? 3 : 2);++i) c.press(0xcb);
             c.press(0xbd);
         } else {
-            key(4,0); c.tap(tall.tab(1)); key(0,4); c.tap(tall.tab(0)); key(4,1);
+            if (prefix=="1e2") { key(4,0); c.tap(tall.tab(1)); key(0,4); c.tap(tall.tab(0)); }
+            else { key(5,0); key(1,0); }
+            key(4,1);
             if (log) { c.tap(tall.tab(2)); key(2,4); }
             else key(0,2);
         }
-        check(ed.input==(log ? "1e2log(,)" : "1e2sqrt()") && ed.cursor==8 && ed.history.empty(),
-              "a scientific coefficient keeps the first template field editable");
+        check(ed.input==prefix+(log ? "log(,)" : "sqrt()") && ed.cursor==8 && ed.history.empty(),
+              "a numeric coefficient keeps the first template field editable");
         c.enter(physical);
         check(ed.error && ed.cursor==8 && ed.result==(log ? "Fill the base or press Next" : "Fill the radicand"),
               "incomplete template after a coefficient keeps its correct first field");
         if (log) {
             if (physical) { c.press(0x82); c.press(0xa0); }
             else { key(4,1); key(0,4); }
-            check(ed.input=="1e2log(,2)" && ed.cursor==7,"Next leaves the base for the argument");
+            check(ed.input==prefix+"log(,2)" && ed.cursor==7,"Next leaves the base for the argument");
         }
         if (physical) { c.press(log ? 0x88 : 0x89); c.press(0xa0); c.press(0x8c); c.press(0x81); }
         else { key(2,log ? 1 : 2); key(0,4); key(5,3); key(4,0); }
-        check(ed.input==(log ? "1e2log(8,2)+1" : "1e2sqrt(9)+1") && ed.cursor==int(ed.input.size()),
+        check(ed.input==prefix+(log ? "log(8,2)+1" : "sqrt(9)+1") && ed.cursor==int(ed.input.size()),
               "Next after the last field puts addition on the baseline");
         c.enter(physical);
-        check(!ed.error && ed.result=="301.0" && ed.history.size()==1,
-              "scientific coefficient and template evaluate to 301");
+        const char* expected=prefix=="1e2" ? "301.0" : "7";
+        check(!ed.error && ed.result==expected && ed.history.size()==1,
+              "coefficient multiplies the template before addition");
         c.select_original(physical);
         c.enter(physical);
-        check(ed.input==(log ? "1e2*log(8,2)+1" : "1e2*sqrt(9)+1") && ed.history.size()==1,
+        check(ed.input==prefix+(log ? "*log(8,2)+1" : "*sqrt(9)+1") && ed.history.size()==1,
               "recall makes coefficient multiplication explicit without evaluating");
         c.enter(physical);
-        check(ed.result=="301.0" && ed.history.size()==2,"coefficient survives recall and resubmission");
+        check(ed.result==expected && ed.history.size()==2,"coefficient survives recall and resubmission");
     }
     int cases=0;
-    for (std::string prefix:{"1E2","1e+2","1.2e3","1.2E-3","1.e2",".12e3","100","x+1e2"}) {
+    for (std::string prefix:{"1E2","1e+2","1.2e3","1.2E-3","1.e2",".12e3","100","x+1e2","0o2","0b10"}) {
         for (const auto& fn:functions) {
             Editor ed;
             type(ed,prefix);
@@ -410,8 +416,8 @@ void coefficient_checks() {
             ++cases;
         }
     }
-    check(cases==192,"all catalog templates preserve fields and navigation after eight coefficients");
-    for (std::string name:{"x1e2sqrt","e2sqrt","_1E2log","x1e2diff","y2log"})
+    check(cases==240,"all catalog templates preserve fields and navigation after ten coefficients");
+    for (std::string name:{"x1e2sqrt","e2sqrt","_1E2log","x1e2diff","y2log","x0x2sqrt","z0b10log","n0o7sqrt"})
         check(function_before(name,int(name.size())).empty(),"an identifier containing digits stays whole");
 }
 

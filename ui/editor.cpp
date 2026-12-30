@@ -176,9 +176,44 @@ static bool name_start(char c) {
     return std::isalpha(static_cast<unsigned char>(c)) || c=='_';
 }
 
+// Match the integer prefixes in Giac's lexer without converting the value.
+// A following name starts a fresh token, just as it does after a decimal.
+static size_t prefixed_integer_end(std::string_view text,size_t start) {
+    if (start+2>=text.size() || text[start]!='0') return start;
+    std::string_view digits;
+    switch (text[start+1]) {
+        case 'b': digits="01"; break;
+        case 'o': digits="01234567"; break;
+        case 'x': digits="0123456789abcdefABCDEF"; break;
+        default: return start;
+    }
+    size_t end=start+2;
+    while (end<text.size() && digits.find(text[end])!=digits.npos) ++end;
+    if (end==start+2) return start;
+    // Several catalog names start with hexadecimal digits (cos, exp, diff).
+    // Only split a call when its name has one possible boundary. Keep other
+    // suffixes intact for Giac, including user names and ambiguous calls.
+    if (text[start+1]=='x' && end<text.size() && name_start(text[end])) {
+        size_t last=end+1;
+        while (last<text.size() && (name_start(text[last]) || tokens::digit(text,last))) ++last;
+        if (last<text.size() && text[last]!='(') return last;
+        size_t boundary=last;
+        for (size_t i=start+3;i<=end;++i) {
+            if (!function_named(text.substr(i,last-i))) continue;
+            if (boundary!=last) return last;
+            boundary=i;
+        }
+        return boundary;
+    }
+    return end;
+}
+
 size_t math_token_end(std::string_view text,size_t start) {
     if (start>=text.size()) return text.size();
-    if (tokens::digit(text,start)) return tokens::decimal(text,start).end;
+    if (tokens::digit(text,start)) {
+        const auto end=prefixed_integer_end(text,start);
+        return end!=start ? end : tokens::decimal(text,start).end;
+    }
     if (text[start]=='"' || text[start]=='`') return tokens::quoted_end(text,start);
     size_t i=start+1;
     if (name_start(text[start]))
@@ -195,12 +230,9 @@ static Calculation submitted_expression(const std::string& input,const std::vect
         const size_t start=i;
         i=math_token_end(input,start);
         if (input[start]<'0' || input[start]>'9' || i==input.size() || !name_start(input[i])) continue;
-        // Preserve explicit integer prefixes before expanding coefficients.
-        if (i==start+1 && input[start]=='0' && i+1<input.size()) {
-            if (input[i]=='o' && input[i+1]>='0' && input[i+1]<='7') continue;
-            if ((input[i]=='x' || input[i]=='b') &&
-                std::isxdigit(static_cast<unsigned char>(input[i+1]))) continue;
-        }
+        // Leave malformed binary literals such as 0b2 to Giac as before.
+        if (i==start+1 && input[start]=='0' && input[i]=='b' && i+1<input.size() &&
+            std::isxdigit(static_cast<unsigned char>(input[i+1]))) continue;
         int pos=int(i+item.input.size()-input.size());
         item.input.insert(pos,1,'*');
         for (int& bar:item.fraction_bars) if (bar>=pos) ++bar;
@@ -540,6 +572,11 @@ static bool cuts_exponent(std::string_view source,size_t begin,size_t end) {
     for (size_t i=0;i<end;) {
         if (!tokens::digit(source,i)) {
             i=math_token_end(source,i);
+            continue;
+        }
+        // An e inside a hexadecimal integer is a digit, never an exponent.
+        if (const auto next=prefixed_integer_end(source,i); next!=i) {
+            i=next;
             continue;
         }
         const auto number=tokens::decimal(source,i);

@@ -353,6 +353,11 @@ inline const char* check_catalog() {
     if (ed.input!="1e2sqrt(9)+1" || ed.cursor!=12) return "coefficient field exit";
     ed.press("Enter");
     if (ed.error || ed.result!="301.0") return "coefficient result";
+    for (auto key:{"0","x","2","sqrt","9","Next","+","1","Enter"}) ed.press(key);
+    if (ed.error || ed.result!="7" || ed.history.back().input!="0x2*sqrt(9)+1")
+        return "hexadecimal radical coefficient";
+    for (auto key:{"0","b","1","0","logBase","2","Next","8","Next","Enter"}) ed.press(key);
+    if (ed.error || ed.result!="6") return "binary log coefficient";
     return nullptr;
 }
 

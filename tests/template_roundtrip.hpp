@@ -276,6 +276,29 @@ void radical_display_checks() {
               [](const Mark& m) { return m.hook_left!=0; }),
               "a root name inside an identifier remains ordinary text");
     }
+    for (bool physical:{false,true}) {
+        Calculator c;
+        if (physical) {
+            for (uint8_t code:{0xb3,0xa1,0xa4,0xa5}) c.press(code); // s q r t
+        } else {
+            c.tap(tall.tab(1));
+            for (auto pos:{18,16,17,19}) c.tap(tall.key(pos/6,pos%6,6));
+        }
+        auto& draft=c.ed;
+        check(draft.input=="sqrt" && draft.cursor==4,"the typed name is a single visible radical");
+        auto arrow=[&](bool right) {
+            if (physical) c.press(right ? 0xcc : 0xca);
+            else c.tap(tall.key(5,right ? 2 : 1,6));
+        };
+        arrow(false);
+        check(draft.cursor==0,"Left crosses the complete radical sign");
+        arrow(true);
+        check(draft.cursor==4,"Right crosses the complete radical sign");
+        arrow(false);
+        draft.press("2"); draft.press("Right");
+        type(draft,"(9)"); draft.press("Enter");
+        check(!draft.error && draft.result=="6","inserting before a radical keeps its name intact");
+    }
     Editor short_root;
     type(short_root,"sqrt");
     check(short_root.input=="sqrt" && shows_radical(short_root.draft_layout()),

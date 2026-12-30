@@ -109,7 +109,8 @@ void selection_scroll_checks() {
               plain_text::column(text,second,33)==4 && plain_text::hit(text,second,2)==31,
               "long answer keeps a single root sign with its argument on the next row");
         check(plain_text::root("sqrt",0) && !plain_text::root("sqrt2",0) &&
-              !plain_text::root("mysqrt(9)",2) && !plain_text::root("x1sqrt(9)",2),
+              !plain_text::root("mysqrt(9)",2) && !plain_text::root("x1sqrt(9)",2) &&
+              plain_text::root("0xAsqrt(9)",3) && !plain_text::root("x0xAsqrt(9)",4),
               "an identifier ending in a root name remains an identifier");
         long_root.select_history(0,true);
         const int x=answer.x+second.x+cell/2, y=answer.axis+second.top+cell/2;

@@ -638,12 +638,19 @@ int Layout::move(int offset,const std::string& key) const {
     if (key=="Right") {
         if (current && offset==current->end) return current->after;
         for (const auto& f:fields) if (f.before==offset) return f.begin;
-        return std::min(offset+1,stops.back().offset);
+    } else {
+        if (current && offset==current->begin) return current->before;
+        for (auto it=fields.rbegin();it!=fields.rend();++it)
+            if (it->after==offset) return it->end;
     }
-    if (current && offset==current->begin) return current->before;
-    for (auto it=fields.rbegin();it!=fields.rend();++it)
-        if (it->after==offset) return it->end;
-    return std::max(0,offset-1);
+    // Before the opening parenthesis is typed, the sign has no field yet.
+    // Its four source characters still occupy a single visible caret step.
+    const bool right=key=="Right";
+    const int next=right ? std::min(offset+1,stops.back().offset) : std::max(0,offset-1);
+    for (const auto& m:marks)
+        if (m.hook_left && m.source<next && next<m.source+4)
+            return right ? m.source+4 : m.source;
+    return next;
 }
 const MathRow* Layout::row_at(int y) const {
     if (rows.empty()) return nullptr;

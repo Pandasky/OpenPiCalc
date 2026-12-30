@@ -15,7 +15,7 @@ inline bool root(std::string_view text,int pos) {
     }
     if (!pos) return true;
     const auto prev=static_cast<unsigned char>(text[pos-1]);
-    if (std::isdigit(prev)) return function_before(text,pos+4)=="sqrt";
+    if (std::isxdigit(prev)) return function_before(text,pos+4)=="sqrt";
     return prev!='_' && !std::isalpha(prev);
 }
 inline int next(std::string_view text,int source) {
