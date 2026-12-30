@@ -552,6 +552,15 @@ void radical_drag_checks() {
     }
 }
 
+bool shows_radical(const Layout& math) {
+    const auto& marks=math.marks;
+    return letters(math).find("sqrt")==std::string::npos &&
+           std::any_of(marks.begin(),marks.end(),[](const Mark& m) { return m.hook_left!=0; }) &&
+           std::any_of(marks.begin(),marks.end(),[](const Mark& m) {
+               return m.kind==Mark::line && m.source==0 && m.h==0 && m.w>4;
+           });
+}
+
 void wrapped_caret_checks() {
     const std::string digits=std::string(26,'0')+"54";
     auto tap_offset=[](Calculator& c,int offset) {
@@ -599,20 +608,27 @@ void wrapped_caret_checks() {
         if (pattern==1 || pattern==2) { ed.press("Next"); ed.press("4"); }
         const auto narrow=ed.draft_layout(tall.width-2*Worksheet::margin);
         const auto full=ed.draft_layout(wide.width-2*Worksheet::margin);
-        check(narrow.literal && !full.literal,"switch from text back to mathematical layout");
+        if (pattern<3)
+            check(shows_radical(narrow) && shows_radical(full),"the radical stays visible across rotation");
+        else
+            check(narrow.literal && !full.literal,"switch from text back to mathematical layout");
         check(std::all_of(narrow.stops.begin(),narrow.stops.end(),[&](const auto& stop) {
             int pos=narrow.hit(stop.x,stop.y);
             const auto target=full.caret(pos);
             return target.tappable && target.offset==pos;
         }),"every wrapped tap lands at a visible math caret");
         if (pattern==0) {
-            tap_offset(c,2);
-            check(ed.cursor==0,"tap on the left of sqrt places caret before the radical");
+            const auto sheet=compose(ed,tall.width,tall.paper_height());
+            const auto& line=row(sheet,RowKind::draft);
+            const auto left=line.math.caret(0);
+            c.route.tap(sheet,line.x+left.x+1,line.axis+left.y);
+            check(ed.cursor==0,"tap on the left of the hook places the caret before the radical");
             c.press(0x82);
             check(ed.input=="2sqrt("+std::string(28,'1')+")","rotation cannot split a radical name");
             c.chord(0xc0,0xc2);
-            tap_offset(c,4);
-            check(ed.cursor==5,"tap on the right of sqrt enters the radicand");
+            const auto inside=line.math.caret(5);
+            c.route.tap(sheet,line.x+inside.x+1,line.axis+inside.y);
+            check(ed.cursor==5,"tap just inside the radical enters its first field");
             c.press(0xa0);
             check(ed.cursor==int(ed.input.size()),"Tab exits the wrapped radical after docking");
         }
@@ -629,15 +645,17 @@ void wrapped_fraction_checks() {
     const auto draft=ed.draft_layout(tall.width-2*Worksheet::margin);
     const int pos=ed.cursor;
     const auto caret=draft.caret(pos);
-    check(draft.literal && letters(draft)=="sqrt("+fraction+")" && ed.input=="sqrt"+fraction &&
-          draft.hit(caret.x,caret.y)==pos && draft.field_at(pos) && draft.field_at(pos)->end==pos,
-          "portrait fallback groups an entire fraction without adding an editable delimiter");
+    check(shows_radical(draft) && letters(draft)==numerator+"4" && ed.input=="sqrt"+fraction &&
+          caret.y>0 && draft.hit(caret.x,caret.y)==pos && draft.field_at(pos) && draft.field_at(pos)->end==pos,
+          "portrait keeps the denominator editable under the radical");
     c.enter(true);
     const auto h=vertical_sheet(ed,wide.width,wide.paper_height());
     const auto v=vertical_sheet(ed,tall.width,tall.paper_height());
-    check(!row(h,RowKind::expression).math.literal && ed.result=="3/2" &&
-          letters(row(v,RowKind::expression).math)=="sqrt("+fraction+")",
-          "wrapped history displays the same grouped radical as landscape");
+    for (const auto* page:{&h,&v}) {
+        const auto& math=row(*page,RowKind::expression).math;
+        check(shows_radical(math) && letters(math)==numerator+"4" && ed.result=="3/2",
+              "both orientations keep the grouped radical in history");
+    }
     c.select_original(true);
     h.reveal_selection(ed,wide.paper_height(),0);
     c.shrink(true,0,2);
@@ -664,8 +682,25 @@ void wrapped_fraction_checks() {
     check(letters(layout(fraction+"^2",false,32,&bars,true,160))=="("+fraction+")^2",
           "linear fallback preserves a fraction used as power base");
     bars.clear();
-    check(letters(layout("sqrt"+fraction,false,32,&bars,true,160))=="sqrt"+fraction,
-          "ordinary division keeps the root confined to the numerator on narrow screens");
+    for (bool shared:{false,true}) {
+        if (shared) bars={4+bar};
+        const auto wrapped=layout("sqrt"+fraction,false,32,&bars,true,160);
+        check(shows_radical(wrapped) && letters(wrapped)==(shared ? fraction : numerator+"/(4)"),
+              "a narrow radical still distinguishes an inner fraction from division outside it");
+        // The same source has different root scopes depending on the Frac marker.
+        bool correct_scope=true;
+        for (const auto& digit:wrapped.marks) {
+            if (digit.kind!=Mark::letter || digit.character<'0' || digit.character>'9') continue;
+            const int x=digit.x+digit.w/2;
+            const auto* line=wrapped.row_at(digit.y+digit.h/2);
+            const bool covered=std::any_of(wrapped.marks.begin(),wrapped.marks.end(),[&](const Mark& m) {
+                return m.kind==Mark::line && m.h==0 && m.y<digit.y && wrapped.row_at(m.y)==line &&
+                       m.x<=x && x<m.x+m.w;
+            });
+            if (covered!=(shared || digit.character!='4')) correct_scope=false;
+        }
+        check(correct_scope,"continuation bars cover exactly the digits inside the radical");
+    }
 }
 
 void checks() {

@@ -6,7 +6,7 @@
 
 namespace openpicalc::ui {
 namespace {
-enum Kind { glyphs, paired_paren, sequence, fraction, power, radical, group, call, logarithm };
+enum Kind { glyphs, paired_paren, sequence, fraction, power, radical, group, call, logarithm, root_open, root_close, root_name };
 int advance(int height) { return (6*height+4)/8; }
 struct Box {
     Kind kind;
@@ -33,6 +33,13 @@ struct Typesetter {
     std::vector<FractionSpan> spans;
     std::vector<Box> boxes;
     Layout view;
+    // In a linear fallback a radical can cover several rows. Only its first
+    // row has a hook. Keep the original offsets for selection and editing.
+    struct RootBand {
+        int a, b, rise;
+        int x0=0,x1=0;
+    };
+    std::vector<RootBand> bands;
 
     Typesetter(std::string_view text,bool result,const std::vector<int>* bars,bool stack)
         : s(text), output(result), stack_linear((stack || !bars) &&
@@ -161,7 +168,10 @@ struct Typesetter {
                     continue;
                 }
             }
-            bool root=s.compare(i,5,"sqrt(")==0 && function_before(s,i+4)=="sqrt";
+            const bool name=i+4<=b && s.compare(i,4,"sqrt")==0 &&
+                (i+4==b || (!std::isalnum(static_cast<unsigned char>(s[i+4])) && s[i+4]!='_')) &&
+                function_before(s,i+4)=="sqrt";
+            const bool root=name && i+4<b && s[i+4]=='(';
             int open=root ? i+4 : i;
             if ((root || s[i]=='(') && open<b) {
                 // A typed sqrt immediately before Frac shares its first '('
@@ -185,8 +195,15 @@ struct Typesetter {
                     continue;
                 }
             }
-            parts.push_back(literal(i,i+1,z));
-            ++i;
+            // A directly typed name can precede its parentheses, or a user
+            // may still be repairing an incomplete call.
+            if (name) {
+                parts.push_back(add({root_name,i,i+4,z,advance(z),z/2+5,z/2,{}}));
+                i+=4;
+            } else {
+                parts.push_back(literal(i,i+1,z));
+                ++i;
+            }
         }
         return join(a,b,z,std::move(parts));
     }
@@ -220,11 +237,48 @@ struct Typesetter {
         } else parts.push_back(id);
     }
 
+    // Collapse each hidden prefix and closing delimiter. Attach them to the
+    // first and last visible glyph so a break cannot strand an empty hook.
+    // Children precede their parents in boxes, including nested radicals.
+    void wrap_roots(std::vector<int>& parts,int size,int parsed) {
+        for (int i=0;i<parsed;++i) {
+            if (boxes[i].kind==root_name) {
+                const int a=boxes[i].a;
+                parts[a]=i;
+                std::fill(parts.begin()+a+1,parts.begin()+a+4,-1);
+                continue;
+            }
+            if (boxes[i].kind!=radical) continue;
+            const int a=boxes[i].a, b=boxes[i].b;
+            const auto& child=boxes[boxes[i].children.front()];
+            const int begin=child.a,end=child.b;
+            std::fill(parts.begin()+a,parts.begin()+begin,-1);
+            std::fill(parts.begin()+end,parts.begin()+b,-1);
+            int first=begin,last=end-1;
+            if (begin==end) {
+                parts[begin]=literal(begin,end,size);
+                last=begin;
+            } else {
+                while (parts[first]<0) ++first;
+                while (parts[last]<0) --last;
+            }
+            int rise=size/2+5;
+            for (const auto& inner:bands)
+                if (inner.a>=begin && inner.b<=end) rise=std::max(rise,inner.rise+5);
+            const int index=int(bands.size());
+            bands.push_back({a,b,rise});
+            int head=add({root_open,a,begin,size,16,rise,size/2,{index}});
+            int tail=add({root_close,end,b,size,3,size/2,size/2,{index}});
+            parts[first]=join(a,boxes[parts[first]].b,size,{head,parts[first]});
+            parts[last]=join(boxes[parts[last]].a,b,size,{parts[last],tail});
+        }
+        parts.erase(std::remove(parts.begin(),parts.end(),-1),parts.end());
+    }
     void wrap(int id,int width,int size,bool editing) {
         std::vector<int> parts;
         collect_parts(id,parts);
-        // Keep templates intact. If a template alone exceeds the viewport, expose
-        // the source delimiters so even its interior can be read and edited.
+        // Prefer intact templates. For oversized ones retain radical notation
+        // even when surrounding operators need a linear representation.
         const bool linear=std::any_of(parts.begin(),parts.end(),[&](int part) {
             return boxes[part].w>width;
         });
@@ -233,7 +287,7 @@ struct Typesetter {
             view.literal=true;
             if (!output) {
                 place(id,0,0);
-                // Text wrapping exposes sqrt(, ^( and )/(. Keep the original
+                // Text wrapping exposes ^( and )/(. Keep the original
                 // field boundaries even when the keyboard changes the width.
                 if (editing && s.size()<=Editor::limit)
                     for (const auto& stop:view.stops)
@@ -241,22 +295,25 @@ struct Typesetter {
                 view.stops.clear();
                 view.marks.clear();
             }
+            const int parsed=int(boxes.size());
             parts.clear();
             for (int i=0;i<int(s.size());++i) parts.push_back(literal(i,i+1,size));
-            // A stacked Frac is one operand. In linear form sqrt(a)/(b),
-            // k/(a)/(b) and k^(a)/(b) would all change the grouping.
+            // Keep a stacked Frac grouped when a prefix or exponent would
+            // otherwise bind to only the numerator or denominator.
             for (const auto& span:spans) {
                 const int a=span.begin, b=span.end;
                 const bool prefix=a>0 && (s[a-1]=='^' || s[a-1]=='/' ||
                     (a>=2 && s.substr(a-2,2)=="**") || !function_before(s,a).empty());
                 const bool base=b<int(s.size()) && (s[b]=='^' || s.substr(b,2)=="**");
-                if (!prefix && !base) continue;
+                // A shared radical already groups the complete fraction with its bar.
+                if ((!prefix && !base) || function_before(s,a)=="sqrt") continue;
                 for (int pos:{a,b-1}) {
                     auto& paren=boxes[parts[pos]];
                     paren.kind=paired_paren;
                     paren.w*=2;
                 }
             }
+            wrap_roots(parts,size,parsed);
         }
         view.width=width;
         for (size_t start=0;start<parts.size();) {
@@ -279,6 +336,9 @@ struct Typesetter {
                 up=std::max(up,box.up);
                 down=std::max(down,box.down);
             }
+            for (const auto& band:bands)
+                if (band.a<boxes[parts[end-1]].b && band.b>boxes[parts[start]].a)
+                    up=std::max(up,band.rise);
             const int axis=start==0 ? 0 : view.below+8+up;
             if (start==0) view.above=up;
             view.below=axis+down;
@@ -287,6 +347,13 @@ struct Typesetter {
             for (size_t i=start;i<end;++i) {
                 place(parts[i],x,axis);
                 x+=boxes[parts[i]].w;
+            }
+            for (const auto& band:bands) {
+                const auto& row=view.rows.back();
+                if (band.a>=row.end || band.b<=row.begin) continue;
+                const int left=band.a>=row.begin ? band.x0+14 : row.x;
+                const int right=band.b<=row.end ? band.x1-1 : row.x+row.width-1;
+                stroke(left,axis-band.rise+1,right-left,0,band.a);
             }
             start=end;
         }
@@ -306,9 +373,27 @@ struct Typesetter {
         const Box& content=box.kind==group ? boxes[box.children.front()] : box;
         view.fields.push_back({content.a,content.b,before,after,next,x,axis,box.w,box.up,box.down,missing});
     }
+    void hook(int x,int y,int up,int down,int source) {
+        stroke(x,y,4,0,source);
+        stroke(x+4,y,4,down-1,source);
+        stroke(x+8,y+down-1,6,-down-up+2,source);
+        view.marks.back().hook_left=8;
+    }
     void place(int id,int x,int y) {
         const auto& v=boxes[id];
-        if (v.kind==paired_paren) {
+        if (v.kind==root_open || v.kind==root_name) {
+            hook(x,y,v.up,v.down,v.a);
+            if (v.kind==root_open) {
+                bands[v.children.front()].x0=x;
+                for (int i=v.a;i<v.b;++i) stop(i,x+(i-v.a)*3,y,v.scale,i==v.a);
+            } else {
+                stroke(x+14,y-v.up+1,v.w-15,0,v.a);
+                for (int i=0;i<=4;++i) stop(v.a+i,x+i*v.w/4,y,v.scale,i==0 || i==4);
+            }
+        } else if (v.kind==root_close) {
+            bands[v.children.front()].x1=x+v.w;
+            stop(v.b,x+v.w,y,v.scale);
+        } else if (v.kind==paired_paren) {
             // The two glyphs share a source offset and a single caret step.
             stop(v.a,x,y,v.scale);
             for (int dx:{0,v.w/2})
@@ -359,10 +444,7 @@ struct Typesetter {
             stop(v.a,x,y,v.scale,false); stop(v.b,x+v.w,y,v.scale,false);
         } else if (v.kind==radical) {
             for (int i=v.a;i<v.a+5;++i) stop(i,x+(i-v.a)*3,y,v.scale,i==v.a);
-            stroke(x,y,4,0,v.a); stroke(x+4,y,4,v.down-1,v.a);
-            constexpr int knee=8;
-            stroke(x+knee,y+v.down-1,6,-v.down-v.up+2,v.a);
-            view.marks.back().hook_left=knee;
+            hook(x,y,v.up,v.down,v.a);
             stroke(x+14,y-v.up+1,v.w-15,0,v.a);
             field(boxes[v.children[0]],v.a,v.b,v.b,x+16,y,"Fill the radicand");
             place(v.children[0],x+16,y);
@@ -414,7 +496,8 @@ const std::bitset<Editor::limit>* Editor::history_highlights() {
     // Only the active selection needs a map. Use unwrapped math so rotation
     // cannot turn a selected delimiter back into an invisible character.
     // Long answers are drawn as plain text and never need a per-character map.
-    if (text.size()>limit || text.find_first_of("(^")==text.npos) return nullptr;
+    if (text.size()>limit || (text.find_first_of("(^")==text.npos &&
+                             text.find("sqrt")==text.npos)) return nullptr;
     Typesetter t{text,true,selection->answer ? nullptr : &item.fraction_bars,true};
     const int root=t.parse(0,int(text.size()),32);
     t.place(root,0,0);
@@ -439,6 +522,7 @@ bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
         // A radical's strokes all refer to the first byte of "sqrt(". If
         // selected without a radicand, keep the incomplete call, never just "s".
         if (box.kind==radical && begin<=box.a && end==box.a+1) end=box.a+5;
+        if (box.kind==root_name && begin<=box.a && end==box.a+1) end=box.b;
         if (box.kind==group && begin==box.a+1 && end>=box.b) begin=box.a;
         if ((box.kind==group || box.kind==radical) && end==box.b-1 && begin<=box.a)
             end=box.b;
@@ -499,6 +583,20 @@ Layout layout(std::string_view text,bool result,int font_px,const std::vector<in
     Typesetter t{text,result,fraction_bars,stack_linear};
     const bool editing=!result && !stack_linear && fraction_bars;
     int id=t.parse(0,int(text.size()),font_px);
+    // Fit a slightly oversized radical, including stacked fractions, on one
+    // line. Skip reparsing if even a 25% reduction could not fit it.
+    if (max_width>0 && t.boxes[id].w>max_width && font_px>26 &&
+        t.boxes[id].w*3<=max_width*4 &&
+        std::any_of(t.boxes.begin(),t.boxes.end(),[](const Box& b){return b.kind==radical;})) {
+        for (int size=font_px-2;size>=26;size-=2) {
+            Typesetter compact{text,result,fraction_bars,stack_linear};
+            int root=compact.parse(0,int(text.size()),size);
+            if (compact.boxes[root].w>max_width) continue;
+            t=std::move(compact);
+            id=root;
+            break;
+        }
+    }
     if (max_width>0 && t.boxes[id].w>max_width) {
         t.wrap(id,max_width,font_px,editing);
     } else {

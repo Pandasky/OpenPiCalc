@@ -1,4 +1,5 @@
 #include "editor.hpp"
+#include "plain_text.hpp"
 #include "catalog.hpp"
 #include "../core/session.hpp"
 #include "../core/expression_tokens.hpp"
@@ -431,12 +432,15 @@ bool Editor::history_selected(int source) const {
 }
 
 int Editor::history_focus_source() const {
-    if (!selection) return -1;
+    if (!selection || selection->index>=history.size()) return -1;
+    const auto& answer=history[selection->index].answer;
     const bool start=selection->focus<selection->anchor;
     int pos=start ? selection->begin() : selection->end()-1;
     while (pos>=selection->begin() && pos<selection->end()) {
         const int source=history_source(pos);
-        if (!history_marks || (*history_marks)[source]) return source;
+        if (selection->answer && answer.size()>limit) {
+            if (!plain_text::hidden(answer,source)) return source;
+        } else if (!history_marks || (*history_marks)[source]) return source;
         pos+=start ? 1 : -1;
     }
     return -1;
@@ -492,8 +496,12 @@ void Editor::adjust_history_selection(bool left,std::optional<Edge> edge) {
     if ((edge==Edge::start && left && range.begin()==0) ||
         (edge==Edge::end && !left && range.end()==length)) return;
     const auto* visible=history_highlights();
+    const bool plain=range.answer && length>limit;
     auto seek=[&](int pos,int step) {
-        while (visible && pos>=0 && pos<length && !(*visible)[history_source(pos)]) pos+=step;
+        while (pos>=0 && pos<length) {
+            if (plain ? !plain_text::hidden(item.answer,pos) : !visible || (*visible)[history_source(pos)]) break;
+            pos+=step;
+        }
         return pos;
     };
 
@@ -514,8 +522,9 @@ void Editor::adjust_history_selection(bool left,std::optional<Edge> edge) {
         last=length-1;
         range.literal=range.view_literal;
     }
-    range.anchor=move_end ? first : last+1;
-    range.focus=move_end ? last+1 : first;
+    const int end=plain ? plain_text::next(item.answer,last) : last+1;
+    range.anchor=move_end ? first : end;
+    range.focus=move_end ? end : first;
 }
 
 void Editor::recall(size_t index,bool answer) {
@@ -558,7 +567,7 @@ void Editor::insert_selection(const HistorySelection& selected) {
         }
     }
     if ((begin!=0 || end!=int(source.size())) && source.size()<=limit &&
-        source.find('(')!=std::string::npos) {
+        (source.find('(')!=std::string_view::npos || source.find("sqrt")!=std::string_view::npos)) {
         const std::vector<int> no_bars;
         if (!include_hidden_delimiters(source,selected.answer ? no_bars : item.fraction_bars,begin,end)) {
             result="Select a complete expression";
@@ -570,7 +579,8 @@ void Editor::insert_selection(const HistorySelection& selected) {
     if (end-begin>limit) { result="Input limit: 128 characters"; error=true; return; }
     std::string copy(source.substr(begin,end-begin));
     if ((begin!=0 || end!=int(source.size())) &&
-        (!single_math_argument(copy) || cuts_exponent(source,begin,end))) {
+        (!single_math_argument(copy) || cuts_exponent(source,begin,end) ||
+         (selected.answer && source.size()>limit && plain_text::root(source,end-4)))) {
         result="Select a complete expression";
         error=true;
         return;

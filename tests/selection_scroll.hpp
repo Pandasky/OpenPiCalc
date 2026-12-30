@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../ui/plain_text.hpp"
+
 void selection_scroll_checks() {
     using Update=InputUpdate;
     const Workspace portrait{720,1280,false}, wide{1280,720,true};
@@ -91,6 +93,47 @@ void selection_scroll_checks() {
           route.dispatch("SwitchEdge",true)==Update::reveal_edge && ed.history_focus_source()==1022 &&
           bottom+scroll+landscape.history_focus_delta(ed,wide.paper_height(),scroll)==wide.paper_height(),
           "switching back reveals the last selected digit of the long answer");
+
+    // The name of a root is one visual cell in an unbounded result. The
+    // parentheses remain visible and the raw history retains the Giac text.
+    {
+        Editor long_root;
+        const std::string text=std::string(25,'1')+"+sqrt(9)+"+std::string(420,'2');
+        long_root.history.emplace_back("x",text);
+        long_root.latest_large=true;
+        const auto narrow=vertical_sheet(long_root,portrait.width,height);
+        const auto& answer=row(narrow,RowKind::answer);
+        const auto& second=answer.math.rows.at(1);
+        const int cell=(6*answer.math.plain_size+4)/8;
+        check(answer.math.marks.empty() && second.begin==26 && plain_text::root(text,second.begin) &&
+              plain_text::column(text,second,33)==4 && plain_text::hit(text,second,2)==31,
+              "long answer keeps a single root sign with its argument on the next row");
+        check(plain_text::root("sqrt",0) && !plain_text::root("sqrt2",0) &&
+              !plain_text::root("mysqrt(9)",2) && !plain_text::root("x1sqrt(9)",2),
+              "an identifier ending in a root name remains an identifier");
+        long_root.select_history(0,true);
+        const int x=answer.x+second.x+cell/2, y=answer.axis+second.top+cell/2;
+        check(answer.select_range(long_root,x+3*cell,y,x,y) &&
+              long_root.selection->begin()==26 && long_root.selection->end()==33,
+              "reverse drag from the closing parenthesis to the root sign selects the full call");
+        const auto rotated=vertical_sheet(long_root,wide.width,wide.paper_height());
+        rotated.reveal_selection(long_root,wide.paper_height(),0);
+        long_root.press("Enter");
+        check(long_root.input=="sqrt(9)" && long_root.history.size()==1,
+              "a selected long-answer radical survives rotation and inserts the complete call");
+        long_root.press("Clear");
+        long_root.select_history(0,true);
+        check(answer.select_range(long_root,x,y,x+3*cell,y),"select a root and its argument");
+        long_root.move_history_edge(Editor::Edge::start,1);
+        check(long_root.selection->begin()==30,"one step skips the root name");
+        long_root.move_history_edge(Editor::Edge::start,-1);
+        for (int n=0;n<3;++n) long_root.move_history_edge(Editor::Edge::end,-1);
+        check(long_root.selection->begin()==26 && long_root.selection->end()==30 &&
+              long_root.history_focus_source()==26,"a single root sign never exposes name fragments");
+        long_root.press("Enter");
+        check(long_root.error && long_root.input.empty() &&
+              long_root.result=="Select a complete expression","a root sign alone is not a variable");
+    }
 
     // Mark-based expressions, including a very tall single-axis formula.
     std::string fraction="12";

@@ -266,7 +266,70 @@ void boundary_checks() {
     check(!power.error && power.result=="128","completing both exponents preserves right association");
 }
 
+void radical_display_checks() {
+    using namespace input_parity;
+    for (const auto* name:{"mysqrt","sqrt2"}) {
+        Editor variable;
+        type(variable,name);
+        const auto math=variable.draft_layout();
+        check(letters(math)==name && std::none_of(math.marks.begin(),math.marks.end(),
+              [](const Mark& m) { return m.hook_left!=0; }),
+              "a root name inside an identifier remains ordinary text");
+    }
+    Editor short_root;
+    type(short_root,"sqrt");
+    check(short_root.input=="sqrt" && shows_radical(short_root.draft_layout()),
+          "a directly typed root uses its sign before the opening parenthesis");
+    type(short_root,"(2)");
+    short_root.press("Enter");
+    const auto small=compose(short_root,tall.width,tall.paper_height());
+    check(shows_radical(row(small,RowKind::expression).math) &&
+          shows_radical(row(small,RowKind::answer).math),
+          "a typed root and its exact answer both use radical signs");
+
+    Calculator c;
+    auto& ed=c.ed;
+    for (auto key:{"2","Power","9","0","Enter"}) ed.press(key);
+    const std::string digits="1237940039285380274899124224";
+    check(ed.result==digits,"2 to the 90th supplies the complete radicand");
+    c.tap(tall.key(0,2,c.keys.columns()));
+    const auto source=compose(ed,tall.width,tall.paper_height());
+    const auto& answer=row(source,RowKind::answer);
+    c.route.tap(source,answer.x+12,answer.axis);
+    c.enter(false);
+    const auto portrait=compose(ed,tall.width,tall.paper_height());
+    const auto& draft=row(portrait,RowKind::draft);
+    check(ed.input=="sqrt("+digits+")" && shows_radical(draft.math) && letters(draft.math)==digits,
+          "all 28 digits appear under a radical in the portrait draft");
+    const auto first=std::find_if(draft.math.marks.begin(),draft.math.marks.end(),[](const Mark& m) {
+        return m.kind==Mark::letter && m.source==5;
+    });
+    check(first!=draft.math.marks.end(),"the first digit retains its source position");
+    c.route.tap(portrait,draft.x+first->x+1,draft.axis+first->y+first->h/2);
+    const auto landscape=compose(ed,wide.width,wide.paper_height());
+    const auto& rotated=row(landscape,RowKind::draft).math;
+    check(ed.cursor==5 && rotated.caret(ed.cursor).tappable && shows_radical(rotated),
+          "tapping before the first digit keeps the caret inside the radical after docking");
+    c.press(0xa0); // Tab
+    check(ed.cursor==int(ed.input.size()),"Tab leaves the whole radical");
+    c.press(0x8c); c.press(0x81); c.enter(true); // +1
+    const std::string original="sqrt("+digits+")+1";
+    const auto history=compose(ed,tall.width,tall.paper_height());
+    const auto& line=row(history,RowKind::expression,1);
+    check(ed.result=="35184372088833" && shows_radical(line.math) && letters(line.math)==digits+"+1",
+          "addition stays outside the radical in portrait history");
+    c.route.tap(history,line.x+6,line.axis);
+    c.enter(false);
+    check(ed.history.size()==2 && ed.input==original &&
+          shows_radical(ed.draft_layout(tall.width-2*Worksheet::margin)),
+          "recalling the original preserves the radical without submitting it");
+    c.enter(true);
+    check(ed.result=="35184372088833" && ed.history.size()==3,
+          "resubmitting the recalled radical produces the same result once");
+}
+
 void checks() {
+    radical_display_checks();
     grouping_checks();
     correction_checks();
     boundary_checks();

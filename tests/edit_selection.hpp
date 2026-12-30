@@ -102,7 +102,11 @@ void edit_selection_checks() {
 
     ed.reset_draft();
     key("sqrt"); ed.press(std::string(28,'1'));
-    check(!drag(1,3) && !ed.draft_selection,"linear wrap never exposes hidden radical syntax for editing");
+    const auto root_sheet=page();
+    const auto& root=row(root_sheet,RowKind::draft);
+    check(!ed.select_draft(1,4,root.math) &&
+          !root.select_range(ed,root.x+1,root.axis,root.x+12,root.axis) && !ed.draft_selection,
+          "dragging across the hook cannot select hidden radical syntax");
     check(drag(5,7) && selected(5,8) && ed.draft_layout(1232).same_run(5,8),
           "radicand selection survives a change of orientation");
     ed.reset_draft();

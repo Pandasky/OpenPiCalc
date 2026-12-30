@@ -2,6 +2,7 @@
 #include "a164.hpp"
 #include "editor.hpp"
 #include "input.hpp"
+#include "plain_text.hpp"
 #include "display_pages.hpp"
 #include "landscape_background.hpp"
 #include "response_probe.hpp"
@@ -175,12 +176,20 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
         if (axis+row.bottom<=view().bar()) continue;
         if (axis+row.top>=view().tabs_top()) break;
         int x=line.x+row.x, y=axis+row.top;
-        for (int i=row.begin;i<row.end;++i,x+=step) {
-            if (text[i]=='*') screen.fillCircle(x+step/2,y+size/2,std::max(2,size/10),color);
+        for (int i=row.begin;i<row.end;x+=step) {
+            const int end=plain_text::next(text,i);
+            if (end-i>1) {
+                const int cy=y+size/2;
+                screen.drawLine(x,cy,x+4,cy,color);
+                screen.drawLine(x+4,cy,x+8,y+size-2,color);
+                screen.drawLine(x+8,y+size-2,x+14,y+1,color);
+                screen.drawFastHLine(x+14,y+1,step-14,color);
+            } else if (text[i]=='*') screen.fillCircle(x+step/2,y+size/2,std::max(2,size/10),color);
             else {
                 char glyph[]={text[i],0};
                 label(screen,glyph,x,y,size/8.0f,color);
             }
+            i=end;
         }
     }
 }
@@ -210,8 +219,9 @@ void highlight_history(const SheetLine& line,int axis) {
                 int begin=std::max(row.begin,range.begin()), end=std::min(row.end,range.end());
                 if (end<=begin) continue;
                 int step=(6*line.math.plain_size+4)/8;
-                x+=(begin-row.begin)*step;
-                width=(end-begin)*step;
+                const int left=plain_text::column(text,row,begin);
+                x+=left*step;
+                width=(plain_text::column(text,row,end)-left)*step;
             }
             screen.fillRoundRect(x-3,axis+row.top-2,width+6,row.bottom-row.top+4,4,highlight);
         }
@@ -342,6 +352,15 @@ void slide(int dy) {
     scroll=next;
 }
 constexpr uint32_t disabled_fill=0x304856u, disabled_ink=0x859da8u;
+// Both keyboard pages and the catalog use a radical independent of font support.
+void draw_root_sign(int x,int cy,uint32_t color) {
+    screen.fillRect(x,cy-1,6,3,color);
+    for (int dx=-1;dx<=1;++dx) {
+        screen.drawLine(x+5+dx,cy,x+10+dx,cy+13,color);
+        screen.drawLine(x+10+dx,cy+13,x+17+dx,cy-14,color);
+    }
+    screen.fillRect(x+17,cy-15,24,3,color);
+}
 void draw_key(int row,int col,bool dim_enter) {
     const char* key=keys.label(row,col);
     if (!*key) return;
@@ -353,6 +372,10 @@ void draw_key(int row,int col,bool dim_enter) {
     int cx=x+kw/2, cy=y+kh/2;
     if (std::strcmp(key,"*")==0) {
         draw_times(cx,cy,9,ink);
+        return;
+    }
+    if (std::strcmp(key,"sqrt")==0) {
+        draw_root_sign(cx-20,cy,ink);
         return;
     }
     if (std::strcmp(key,"Power")==0) {
@@ -491,6 +514,11 @@ void draw_panel(Session::Angle unit,bool angle_locked) {
                       (action=="Redo" && !editor.can_redo());
         screen.fillRect(box.x,box.y,box.w,box.h,i==toolbar.focus ? 0x325764u : 0x243b48u);
         screen.drawFastHLine(box.x,box.y+box.h-1,box.w,0x466572u);
+        if (action=="sqrt") {
+            draw_root_sign(box.x+18,box.y+box.h/2,ink);
+            label(screen,"x",box.x+39,box.y+22,3,ink);
+            continue;
+        }
         label(screen,locked ? "Angle (busy)" : entry.title,box.x+18,box.y+22,3,disabled ? dim : ink);
         if (toolbar.panel==Toolbar::Panel::status && i<3) {
             const char* detail=i==0 ? unit_name(unit) : i==1 ? (dock.attached ? "A164" : "Touch") : voltage;

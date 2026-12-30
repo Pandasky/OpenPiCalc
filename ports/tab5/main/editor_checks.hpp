@@ -714,6 +714,25 @@ inline const char* check_long_draft(int width,int height) {
         sum.press("Enter");
         if (sum.error || sum.result!="17/2" || sum.history.size()!=2) return "long quotient resubmission";
     }
+    // A compact root fits in portrait. Longer roots need additional rows,
+    // with the hook still mapped to the same source position.
+    for (int count:{28,60}) {
+        ui::Editor root;
+        root.press("sqrt");
+        root.press(std::string(count,'1'));
+        const auto math=root.draft_layout(720-2*ui::Worksheet::margin);
+        int digits=0,hooks=0;
+        for (const auto& m:math.marks) {
+            if (m.hook_left) ++hooks;
+            if (m.kind!=ui::Mark::letter) continue;
+            if (m.character!='1') return "visible root syntax";
+            ++digits;
+        }
+        const auto first=math.caret(5);
+        if (digits!=count || hooks!=1 || math.hit(first.x,first.y)!=5 ||
+            math.move(5,"Next")!=int(root.input.size()) ||
+            (count==60 && math.rows.size()<2)) return "wrapped root";
+    }
     // The narrow draft exposes source syntax. The slash is part of the
     // template and only the two fields can receive the next digit.
     {

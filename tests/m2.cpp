@@ -857,11 +857,17 @@ void wrapping_checks() {
     check(long_pair.input=="8888","selection crosses a wrapped line boundary");
 
     Editor root;
-    root.press("sqrt"); root.press(std::string(60,'4'));
+    root.press("sqrt"); root.press(std::string(80,'4'));
     auto root_sheet=compose(root,1280,300);
     const auto& root_view=row(root_sheet,RowKind::draft).math;
-    check(root_view.rows.size()>1 && letters(root_view)==root.input &&
-          root_view.field_at(root.cursor),"oversized radical exposes all source characters and retains its field");
+    check(root_view.rows.size()>1 && letters(root_view)==std::string(80,'4') &&
+          root_view.field_at(root.cursor),"oversized radical retains all digits and its field");
+    for (const auto& line:root_view.rows) {
+        check(std::any_of(root_view.marks.begin(),root_view.marks.end(),[&](const auto& m) {
+            return m.kind==Mark::line && m.h==0 && m.w>14 && m.source==0 &&
+                   m.y>=line.top && m.y<line.bottom;
+        }),"each row of a wrapped square root has a radical bar");
+    }
     root.press("Next");
     check(root.cursor==int(root.input.size()),"exit a wrapped radical");
 }

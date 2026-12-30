@@ -1,4 +1,5 @@
 #include "worksheet.hpp"
+#include "plain_text.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
@@ -15,12 +16,26 @@ Layout plain(std::string_view text,int size,int width,bool right) {
     result.plain_size=size;
     result.above=size/2;
     result.width=length>columns ? width : length*step;
-    for (int i=0;i<length;i+=columns) {
-        int count=std::min(columns,length-i);
-        int x=right ? result.width-count*step : 0;
-        int top=i/columns*(size+8)-result.above;
-        result.rows.push_back({x,top,count*step,top+size,i,i+count});
+    const bool roots=text.find("sqrt")!=text.npos;
+    for (int begin=0;begin<length;) {
+        int end=begin, count=0;
+        if (roots) {
+            while (end<length && count<columns) {
+                const int next=plain_text::next(text,end);
+                // Avoid a lone radical or just its opening parenthesis at the right edge.
+                if (next>end+1 && count && columns-count<3) break;
+                end=next;
+                ++count;
+            }
+        } else {
+            count=std::min(columns,length-begin);
+            end+=count;
+        }
+        const int x=right ? result.width-count*step : 0;
+        const int top=int(result.rows.size())*(size+8)-result.above;
+        result.rows.push_back({x,top,count*step,top+size,begin,end});
         result.below=top+size;
+        begin=end;
     }
     return result;
 }
@@ -159,6 +174,9 @@ int Worksheet::history_focus_delta(const Editor& editor,int height,int shift) co
         for (const auto& mark:math.marks) {
             if (mark.source!=source || !mark.highlightable()) continue;
             const auto bounds=mark.highlight_bounds();
+            // All continuation bars use the same source offset. Reveal the
+            // hook rather than the combined height of a multi-row radical.
+            if (mark.hook_left) return delta(bounds.y,bounds.y+bounds.h);
             top=std::min(top,bounds.y);
             bottom=std::max(bottom,bounds.y+bounds.h);
         }
@@ -199,7 +217,7 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
         const auto* row=math.row_at(py-axis);
         if (row && math.plain_size) {
             int step=(6*math.plain_size+4)/8;
-            return std::clamp(row->begin+(px-x-row->x)/step,row->begin,row->end-1);
+            return plain_text::hit(editor.history[index].answer,*row,(px-x-row->x)/step);
         }
         int offset=-1, best=std::numeric_limits<int>::max();
         for (const auto& mark:math.marks) {
@@ -237,8 +255,10 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
     if (from<0 || to<0) return false;
     editor.selection->literal=editor.selection->view_literal=math.literal;
     const int a=editor.history_position(from), b=editor.history_position(to);
-    editor.selection->anchor=a+(a>b);
-    editor.selection->focus=b+(a<=b);
+    const int last=std::max(a,b);
+    const int end=math.plain_size ? plain_text::next(editor.history[index].answer,last) : last+1;
+    editor.selection->anchor=a>b ? end : a;
+    editor.selection->focus=a>b ? b : end;
     return true;
 }
 
