@@ -15,9 +15,53 @@ void selection_scroll_checks() {
     };
     auto edge=[&](int i) { return tap(portrait.selection_key(i)); };
 
-    // A 452-digit answer fills 17 rows. Its start lies above the visible sheet.
-    for (auto key:{"2","Power","1","5","0","0","Enter"}) ed.press(key);
-    check(!ed.error && ed.result.size()==452,"compute a long integer on the local session");
+    // Proportional text must have the same cell boundaries for painting,
+    // dragging, and history highlights, including the last pixel of a digit.
+    {
+        Editor e;
+        type(e,"1.2");
+        const auto draft=compose(e,portrait.width,height);
+        const auto& line=row(draft,RowKind::draft);
+        const auto& dot=line.math.marks.at(1);
+        const int left=line.x+dot.x-1, right=line.x+dot.x+dot.w;
+        for (bool reverse:{false,true}) {
+            check(line.select_range(e,reverse ? right : left,line.axis,
+                                    reverse ? left : right,line.axis) &&
+                  e.draft_selection && e.draft_selection->begin()==0 && e.draft_selection->end()==3,
+                  "digit edges on both sides of a decimal point belong to the digits");
+        }
+        const auto normal=layout("sin(x)+1.2");
+        check(normal.width<10*math_advance('0',32) && dot.w<line.math.marks.front().w &&
+              math_advance('0',32)==math_advance('1',32),
+              "narrow punctuation and letters save space without changing digit alignment");
+        for (const auto& m:normal.marks)
+            check(normal.caret(m.source).x==m.x && normal.hit(m.x,0)==m.source &&
+                  normal.hit(m.x+m.w-1,0)==m.source+1,
+                  "both edges of a compact formula map to adjacent caret positions");
+        const std::string text=std::string(132,'7')+"+sin(x)+1.2";
+        e.history.emplace_back("x",text);
+        const auto sheet=compose(e,portrait.width,height);
+        const auto& answer=row(sheet,RowKind::answer);
+        const int size=answer.math.plain_size;
+        bool aligned=true;
+        for (const auto& part:answer.math.rows) {
+            int x=0;
+            for (int i=part.begin;i<part.end;++i) {
+                const int next=x+math_advance(text[i],size);
+                aligned &= plain_text::offset(text,part,i,size)==x &&
+                           plain_text::hit(text,part,x,size)==i &&
+                           plain_text::hit(text,part,next-1,size)==i;
+                x=next;
+            }
+            aligned &= x==part.width && part.x+x==answer.math.width;
+        }
+        check(size && answer.math.rows.size()>1 && aligned,
+              "long mixed-width answers keep hit ranges, highlights and right alignment in sync");
+    }
+
+    // A 603-digit answer fills several rows. Its start lies above the visible sheet.
+    for (auto key:{"2","Power","2","0","0","0","Enter"}) ed.press(key);
+    check(!ed.error && ed.result.size()==603,"compute a long integer on the local session");
     const auto sheet=compose(ed,portrait.width,height);
     const auto& answer=row(sheet,RowKind::answer);
     const int first=answer.axis+answer.math.rows.front().top;
@@ -35,13 +79,13 @@ void selection_scroll_checks() {
     const auto retained=vertical_sheet(ed,portrait.width,height);
     check(scroll<=retained.scroll_limit && edge(1)==Update::reveal_edge &&
           retained.history_focus_delta(ed,height,scroll)==0,"leave the visible start on the same pixel");
-    check(edge(3)==Update::reveal_edge && ed.history_focus_source()==450,
+    check(edge(3)==Update::reveal_edge && ed.history_focus_source()==601,
           "switch to the other endpoint of the same selection");
     scroll+=retained.history_focus_delta(ed,height,scroll);
     check(last+scroll==height && edge(4)==Update::reveal_edge &&
           retained.history_focus_delta(ed,height,scroll)==0,"reveal only the clipped part of the last row");
     check(edge(2)==Update::repaint && ed.selection->begin()==0 &&
-          ed.selection->end()==452,"All keeps the current position after a previous adjustment");
+          ed.selection->end()==603,"All keeps the current position after a previous adjustment");
     edge(3);
     check(route.cancel_selection()==Update::repaint && !ed.selection,
           "manual scrolling cancels the selection without revealing an edge");
@@ -50,27 +94,27 @@ void selection_scroll_checks() {
     const auto docked=compose(ed,wide.width,wide.paper_height());
     const auto& number=row(docked,RowKind::answer);
     const auto& tail=number.math.rows.back();
-    const int step=(6*number.math.plain_size+4)/8;
+    const int step=math_advance('0',number.math.plain_size);
     const int right=number.x+tail.x+tail.width, y=number.axis+(tail.top+tail.bottom)/2;
     check(route.tap(docked,right-step/2,y)==Update::repaint &&
           retained.reveal_selection(ed,height,0)==-row(retained,RowKind::answer).top,
           "reflow of a whole oversized answer still starts at its top");
     check(number.select_range(ed,right-4*step+step/2,y,right-step/2,y) &&
-          ed.selection && ed.selection->begin()==448 && ed.selection->end()==452 &&
-          ed.result.substr(448)=="9376","landscape drag selects the last four digits");
+          ed.selection && ed.selection->begin()==599 && ed.selection->end()==603 &&
+          ed.result.substr(599)=="9376","landscape drag selects the last four digits");
     scroll=retained.reveal_selection(ed,height,0);
     check(scroll==0 && last+scroll<=height && last+scroll>0 &&
           retained.history_focus_delta(ed,height,scroll)==0,
           "unplugging the dock keeps the last four selected digits visible");
     scroll=retained.reveal_selection(ed,height,retained.scroll_limit);
-    check(scroll+last==height && ed.history_focus_source()==451,
+    check(scroll+last==height && ed.history_focus_source()==602,
           "reflow scrolls only enough to reveal the active end when clipped");
     check(route.dispatch("Enter",false)==Update::relayout && ed.input=="9376" &&
           ed.cursor==4 && ed.history.size()==1,"after reflow Enter inserts exactly the visible selection");
 
     // Simulated shifted arrows on a landscape answer taller than the screen.
     ed=Editor{};
-    ed.history.emplace_back("10^1023",std::string("1")+std::string(1023,'0'));
+    ed.history.emplace_back("10^1151",std::string("1")+std::string(1151,'0'));
     ed.latest_large=true;
     const auto landscape=vertical_sheet(ed,wide.width,wide.paper_height());
     check(route.dispatch("Up",true)==Update::relayout,
@@ -87,10 +131,10 @@ void selection_scroll_checks() {
 
     route.dispatch("Shift+Left",true);
     check(route.dispatch("SwitchEdge",true)==Update::reveal_edge && ed.history_focus_source()==0 &&
-          ed.selection->end()==1023,"an edge swap follows the first digit without resizing");
+          ed.selection->end()==1151,"an edge swap follows the first digit without resizing");
     scroll+=landscape.history_focus_delta(ed,wide.paper_height(),scroll);
     check(line.axis+line.math.rows.front().top+scroll==0 &&
-          route.dispatch("SwitchEdge",true)==Update::reveal_edge && ed.history_focus_source()==1022 &&
+          route.dispatch("SwitchEdge",true)==Update::reveal_edge && ed.history_focus_source()==1150 &&
           bottom+scroll+landscape.history_focus_delta(ed,wide.paper_height(),scroll)==wide.paper_height(),
           "switching back reveals the last selected digit of the long answer");
 
@@ -98,24 +142,27 @@ void selection_scroll_checks() {
     // parentheses remain visible and the raw history retains the Giac text.
     {
         Editor long_root;
-        const std::string text=std::string(25,'1')+"+sqrt(9)+"+std::string(420,'2');
+        const std::string text=std::string(33,'1')+"+sqrt(9)+"+std::string(420,'2');
         long_root.history.emplace_back("x",text);
         long_root.latest_large=true;
         const auto narrow=vertical_sheet(long_root,portrait.width,height);
         const auto& answer=row(narrow,RowKind::answer);
         const auto& second=answer.math.rows.at(1);
-        const int cell=(6*answer.math.plain_size+4)/8;
-        check(answer.math.marks.empty() && second.begin==26 && plain_text::root(text,second.begin) &&
-              plain_text::column(text,second,33)==4 && plain_text::hit(text,second,2)==31,
+        const int size=answer.math.plain_size, root=int(text.find("sqrt"));
+        const int hook=24, paren=math_advance('(',size), digit=math_advance('9',size);
+        check(answer.math.marks.empty() && second.begin==root && plain_text::root(text,second.begin) &&
+              plain_text::offset(text,second,root+7,size)==hook+2*paren+digit &&
+              plain_text::hit(text,second,hook+paren,size)==root+5,
               "long answer keeps a single root sign with its argument on the next row");
         check(plain_text::root("sqrt",0) && !plain_text::root("sqrt2",0) &&
               !plain_text::root("mysqrt(9)",2) && !plain_text::root("x1sqrt(9)",2) &&
               plain_text::root("0xAsqrt(9)",3) && !plain_text::root("x0xAsqrt(9)",4),
               "an identifier ending in a root name remains an identifier");
         long_root.select_history(0,true);
-        const int x=answer.x+second.x+cell/2, y=answer.axis+second.top+cell/2;
-        check(answer.select_range(long_root,x+3*cell,y,x,y) &&
-              long_root.selection->begin()==26 && long_root.selection->end()==33,
+        const int x=answer.x+second.x+hook/2, y=answer.axis+second.top+size/2;
+        const int close=answer.x+second.x+hook+paren+digit+paren/2;
+        check(answer.select_range(long_root,close,y,x,y) &&
+              long_root.selection->begin()==root && long_root.selection->end()==root+7,
               "reverse drag from the closing parenthesis to the root sign selects the full call");
         const auto rotated=vertical_sheet(long_root,wide.width,wide.paper_height());
         rotated.reveal_selection(long_root,wide.paper_height(),0);
@@ -124,13 +171,13 @@ void selection_scroll_checks() {
               "a selected long-answer radical survives rotation and inserts the complete call");
         long_root.press("Clear");
         long_root.select_history(0,true);
-        check(answer.select_range(long_root,x,y,x+3*cell,y),"select a root and its argument");
+        check(answer.select_range(long_root,x,y,close,y),"select a root and its argument");
         long_root.move_history_edge(Editor::Edge::start,1);
-        check(long_root.selection->begin()==30,"one step skips the root name");
+        check(long_root.selection->begin()==root+4,"one step skips the root name");
         long_root.move_history_edge(Editor::Edge::start,-1);
         for (int n=0;n<3;++n) long_root.move_history_edge(Editor::Edge::end,-1);
-        check(long_root.selection->begin()==26 && long_root.selection->end()==30 &&
-              long_root.history_focus_source()==26,"a single root sign never exposes name fragments");
+        check(long_root.selection->begin()==root && long_root.selection->end()==root+4 &&
+              long_root.history_focus_source()==root,"a single root sign never exposes name fragments");
         long_root.press("Enter");
         check(long_root.error && long_root.input.empty() &&
               long_root.result=="Select a complete expression","a root sign alone is not a variable");

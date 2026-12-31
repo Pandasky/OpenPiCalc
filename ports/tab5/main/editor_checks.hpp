@@ -584,8 +584,8 @@ inline const char* check_selection_edges() {
     for (auto key:{"7","Up","Up","Shift+Left","Shift+Left","Enter"}) ed.press(key);
     if (!ed.error || ed.result!="Select a complete expression" || ed.input!="7" ||
         ed.cursor!=1 || ed.history.size()!=4) return "truncated exponent";
-    for (auto key:{"Clear","2","Power","1","5","0","0","Enter"}) ed.press(key);
-    if (ed.error || ed.result.size()!=452) return "long answer setup";
+    for (auto key:{"Clear","2","Power","2","0","0","0","Enter"}) ed.press(key);
+    if (ed.error || ed.result.size()!=603) return "long answer setup";
     const int height=view.paper_height();
     const auto sheet=compose(ed,view.width,height);
     const auto line=std::find_if(sheet.lines.begin(),sheet.lines.end(),
@@ -612,7 +612,7 @@ inline const char* check_selection_edges() {
         return paper.history_focus_delta(ed,h,offset)==0 ? offset : -1;
     };
     const int across=reflow(wide,shift+back);
-    if (across<0 || reflow(view,across)<0 || ed.history_focus_source()!=450)
+    if (across<0 || reflow(view,across)<0 || ed.history_focus_source()!=int(ed.result.size())-2)
         return "selected digit after rotation";
     return nullptr;
 }
@@ -750,7 +750,7 @@ inline const char* check_long_draft(int width,int height) {
     {
         ui::Editor draft;
         draft.press("Frac");
-        draft.press(std::string(28,'1'));
+        draft.press(std::string(38,'1'));
         draft.press("Next"); draft.press("4");
         const int bar=draft.fraction_bars.front();
         const auto text=draft.draft_layout(720-2*ui::Worksheet::margin);
@@ -763,15 +763,15 @@ inline const char* check_long_draft(int width,int height) {
             return "denominator after rotation";
     }
     ui::Editor editor;
-    for (auto key:{"1","0","Power","6","0","Enter"}) editor.press(key);
-    if (editor.error || editor.result!="1"+std::string(60,'0')) return "exact long integer";
+    for (auto key:{"1","0","Power","8","0","Enter"}) editor.press(key);
+    if (editor.error || editor.result!="1"+std::string(80,'0')) return "exact long integer";
     {
         const auto fresh=ui::compose(editor,width,height);
         const auto answer=std::find_if(fresh.lines.begin(),fresh.lines.end(),[](const auto& line) {
             return line.kind==ui::RowKind::answer;
         });
         if (answer==fresh.lines.end() || answer->math.rows.size()<2 ||
-            answer->math.rows.back().end!=61) return "incomplete wrapped answer";
+            answer->math.rows.back().end!=81) return "incomplete wrapped answer";
         const auto& tail=answer->math.rows.back();
         if (!fresh.tap(editor,answer->x+tail.x+4,answer->axis+tail.top+8) ||
             !answer->selected(editor)) return "select continuation";
@@ -789,8 +789,8 @@ inline const char* check_long_draft(int width,int height) {
     auto result=std::find_if(sheet.lines.begin(),sheet.lines.end(),[](const auto& line) {
         return line.kind==ui::RowKind::answer;
     });
-    if (result==sheet.lines.end() || result->math.marks.size()!=61 ||
-        result->math.marks.back().source!=60) return "incomplete compact answer";
+    if (result==sheet.lines.end() || result->math.marks.size()!=81 ||
+        result->math.marks.back().source!=80) return "incomplete compact answer";
     if (!sheet.tap(editor,draft->x,draft->axis) || editor.cursor!=0) return "tap before leading digit";
     for (auto key:{"0","*","Enter"}) editor.press(key);
     if (editor.error || editor.result!="1") return "evaluate corrected long draft";

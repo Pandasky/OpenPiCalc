@@ -29,16 +29,25 @@ inline bool hidden(std::string_view text,int source) {
         default: return false;
     }
 }
-inline int column(std::string_view text,const MathRow& row,int source) {
-    int col=0;
-    for (int i=row.begin;i<source;i=next(text,i)) ++col;
-    return col;
+// A radical keeps space for its 14 px hook. Status messages use the UI font.
+inline int advance(std::string_view text,int i,int end,int size,bool math=true) {
+    return math && end==i+1 ? math_advance(text[i],size) : (6*size+4)/8;
 }
-inline int hit(std::string_view text,const MathRow& row,int col) {
+inline int offset(std::string_view text,const MathRow& row,int source,int size) {
+    int x=0;
+    for (int i=row.begin;i<source;) {
+        const int end=next(text,i);
+        x+=advance(text,i,end,size);
+        i=end;
+    }
+    return x;
+}
+inline int hit(std::string_view text,const MathRow& row,int x,int size) {
     int i=row.begin;
-    for (;col>0;--col) {
-        int end=next(text,i);
-        if (end>=row.end) break;
+    while (i<row.end) {
+        const int end=next(text,i);
+        x-=advance(text,i,end,size);
+        if (x<0 || end>=row.end) break;
         i=end;
     }
     return i;

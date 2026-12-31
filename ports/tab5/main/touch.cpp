@@ -182,11 +182,11 @@ void draw_math_char(char ch,bool italic,int x,int y,int w,int h,uint32_t color) 
     lgfx::TextStyle style;
     style.fore_rgb888=style.back_rgb888=color; // transparent over selection or field fill
     // Both faces fit a common 34-pixel line with a baseline at three quarters.
-    // Leave the last two columns clear for the insertion caret.
+    // Reserve a one-pixel gap before the caret at the penultimate column.
     style.size_y=h/34.0f;
     style.size_x=std::min(h/30.0f,float(w-3)/glyph.width);
     const int sx=int(style.size_x*65536);
-    const int left=x+(w-((glyph.width*sx)>>16))/2-((glyph.xOffset*sx)>>16);
+    const int left=x+(w-((glyph.width*sx)>>16))/2-1-((glyph.xOffset*sx)>>16);
     int32_t filled=0;
     face.font.drawChar(&screen,left,y+3*h/4,code,&style,&face.metrics,filled);
 }
@@ -207,13 +207,14 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
         : line.kind==RowKind::progress ? editor.submission_message()
         : std::string_view(editor.history[line.index].answer);
     MathLetters letters(text);
-    const int size=line.math.plain_size, step=(6*size+4)/8;
+    const int size=line.math.plain_size;
     for (const auto& row:line.math.rows) {
         if (axis+row.bottom<=view().bar()) continue;
         if (axis+row.top>=view().tabs_top()) break;
         int x=line.x+row.x, y=axis+row.top;
-        for (int i=row.begin;i<row.end;x+=step) {
+        for (int i=row.begin;i<row.end;) {
             const int end=plain_text::next(text,i);
+            const int step=plain_text::advance(text,i,end,size,line.kind==RowKind::answer);
             if (end-i>1) {
                 const int cy=y+size/2;
                 screen.drawLine(x,cy,x+4,cy,color);
@@ -227,6 +228,7 @@ void draw_plain(const SheetLine& line,int axis,uint32_t color) {
                 char glyph[]={text[i],0};
                 label(screen,glyph,x,y,size/8.0f,color);
             }
+            x+=step;
             i=end;
         }
     }
@@ -256,10 +258,9 @@ void highlight_history(const SheetLine& line,int axis) {
             if (!whole) {
                 int begin=std::max(row.begin,range.begin()), end=std::min(row.end,range.end());
                 if (end<=begin) continue;
-                int step=(6*line.math.plain_size+4)/8;
-                const int left=plain_text::column(text,row,begin);
-                x+=left*step;
-                width=(plain_text::column(text,row,end)-left)*step;
+                const int left=plain_text::offset(text,row,begin,line.math.plain_size);
+                x+=left;
+                width=plain_text::offset(text,row,end,line.math.plain_size)-left;
             }
             screen.fillRoundRect(x-3,axis+row.top-2,width+6,row.bottom-row.top+4,4,highlight);
         }

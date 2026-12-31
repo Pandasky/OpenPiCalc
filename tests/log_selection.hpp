@@ -114,7 +114,7 @@ void log_selection_checks() {
     extract("log((16)/(4),2)",5,1,"(16)/(4)");
 
     // A template wider than the worksheet is printed as log(value,base).
-    const std::string big="log("+std::string(30,'1')+",2)";
+    const std::string big="log("+std::string(38,'1')+",2)";
     // A partial selection keeps its contents across a change of layout.
     // A new whole selection must use the order on the current screen.
     for (bool all_button:{true,false}) {

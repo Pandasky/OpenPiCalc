@@ -41,7 +41,7 @@ bool correct_fraction(ui::Editor& editor, Redraw redraw) {
         bool located=false;
         for (const auto& mark:view.marks) {
             if (mark.kind!=ui::Mark::letter || mark.character!='4') continue;
-            editor.cursor=view.hit(mark.x+6*mark.font_px/8-2,mark.y+mark.font_px/2);
+            editor.cursor=view.hit(mark.x+mark.w-2,mark.y+mark.h/2);
             located=true;
             break;
         }

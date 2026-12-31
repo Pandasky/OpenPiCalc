@@ -18,6 +18,22 @@ inline bool uses_math_characters(std::string_view text) {
     return text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-*/^()=,")==text.npos;
 }
 
+// Advances in a 32 px math row, rounded up for small scripts. Keep digits
+// tabular and reserve the same space for an entered or recalled product.
+constexpr int math_advance(char ch,int height) {
+    if (ch<' ' || ch>'~') return (6*height+4)/8; // fallback UI font
+    int units=19;
+    switch (ch) {
+        case '.': case ',': case ':': case ';': case '!': case ' ': units=10; break;
+        case '(': case ')': case '[': case ']':
+        case 'i': case 'l': case 't': units=13; break;
+        case 'r': case 's': case 'c': case 'e': case '/': units=16; break;
+        case '+': case '-': case '=': units=21; break;
+        case 'm': case 'w': case 'M': case 'W': units=24; break;
+    }
+    return (units*height+31)/32;
+}
+
 // Submission and layout must agree on whether a sign belongs to a number.
 size_t math_token_end(std::string_view text,size_t start);
 

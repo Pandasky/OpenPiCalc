@@ -8,32 +8,27 @@ namespace openpicalc::ui {
 namespace {
 // Keep only row boundaries for unbounded Giac text. The display reads visible
 // characters from the original answer instead of allocating a Mark for each one.
-Layout plain(std::string_view text,int size,int width,bool right) {
+Layout plain(std::string_view text,int size,int width,RowKind kind) {
     Layout result;
-    const int step=(6*size+4)/8;
-    const int columns=std::max(1,width/step);
+    const bool math=kind==RowKind::answer, right=kind!=RowKind::message;
     const int length=int(text.size());
     result.plain_size=size;
     result.above=size/2;
-    result.width=length>columns ? width : length*step;
-    const bool roots=text.find("sqrt")!=text.npos;
     for (int begin=0;begin<length;) {
-        int end=begin, count=0;
-        if (roots) {
-            while (end<length && count<columns) {
-                const int next=plain_text::next(text,end);
-                // Avoid a lone radical or just its opening parenthesis at the right edge.
-                if (next>end+1 && count && columns-count<3) break;
-                end=next;
-                ++count;
-            }
-        } else {
-            count=std::min(columns,length-begin);
-            end+=count;
+        int end=begin, used=0;
+        while (end<length) {
+            const int next=plain_text::next(text,end);
+            const int step=plain_text::advance(text,end,next,size,math);
+            if (used && used+step>width) break;
+            // Do not strand the radical or its opening parenthesis on this row.
+            if (used && next>end+1 && used+3*step>width) break;
+            used+=step;
+            end=next;
         }
-        const int x=right ? result.width-count*step : 0;
+        if (!begin) result.width=end==length ? used : width;
+        const int x=right ? result.width-used : 0;
         const int top=int(result.rows.size())*(size+8)-result.above;
-        result.rows.push_back({x,top,count*step,top+size,begin,end});
+        result.rows.push_back({x,top,used,top+size,begin,end});
         result.below=top+size;
         begin=end;
     }
@@ -64,7 +59,7 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         sheet.lines.push_back({kind,index,std::move(math),x,axis,y-band,y});
         y-=band;
     };
-    if (editor.error) append(RowKind::message,0,plain(editor.result,24,available,false));
+    if (editor.error) append(RowKind::message,0,plain(editor.result,24,available,RowKind::message));
     append(RowKind::draft,0,editor.draft_layout(available));
     // Place the submitted pair above the draft, after reserving its caret
     // space. Neither row indexes history until the calculation succeeds.
@@ -72,7 +67,7 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         y-=6;
         const auto message=editor.submission_message();
         if (!message.empty())
-            append(RowKind::progress,0,plain(message,24,available,true));
+            append(RowKind::progress,0,plain(message,24,available,RowKind::progress));
         if (retain || y>0)
             append(RowKind::submitted,0,layout(staged->input,false,32,&staged->fraction_bars,true,available));
     }
@@ -82,7 +77,7 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         y-=6;
         const int prefix=entry.approximate ? size : 0;
         const int answer_width=std::max(1,available-prefix);
-        auto answer=entry.answer.size()>Editor::limit ? plain(entry.answer,size,answer_width,true)
+        auto answer=entry.answer.size()>Editor::limit ? plain(entry.answer,size,answer_width,RowKind::answer)
                                                       : layout(entry.answer,true,size,nullptr,true,answer_width);
         auto expression=layout(entry.input,false,size,&entry.fraction_bars,true,available);
         // Leave both tap targets intact and a small inactive gap between them.
@@ -216,8 +211,7 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
     auto nearest=[&](int px,int py,bool start) {
         const auto* row=math.row_at(py-axis);
         if (row && math.plain_size) {
-            int step=(6*math.plain_size+4)/8;
-            return plain_text::hit(editor.history[index].answer,*row,(px-x-row->x)/step);
+            return plain_text::hit(editor.history[index].answer,*row,px-x-row->x,math.plain_size);
         }
         int offset=-1, best=std::numeric_limits<int>::max();
         for (const auto& mark:math.marks) {
@@ -237,6 +231,8 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
             if (draft && start &&
                 (px<x+mark.x-6 || px>x+mark.x+mark.w+6 ||
                  py<axis+mark.y-8 || py>axis+mark.y+mark.h+8)) continue;
+            // A narrow neighbour may have a closer centre than the wide glyph under the finger.
+            if (mark.highlight_bounds().contains(px-x,py-axis)) return mark.source;
             int dx=px-x-mark.x-mark.w/2, dy=py-axis-mark.y-mark.h/2;
             int distance=std::abs(dx)+3*std::abs(dy);
             if (distance<best) { best=distance; offset=mark.source; }

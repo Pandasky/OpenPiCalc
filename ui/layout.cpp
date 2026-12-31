@@ -7,7 +7,7 @@
 namespace openpicalc::ui {
 namespace {
 enum Kind { glyphs, paired_paren, sequence, fraction, power, radical, group, call, logarithm, root_open, root_close, root_name };
-int advance(int height) { return (6*height+4)/8; }
+int template_width(int height) { return (6*height+4)/8; }
 struct Box {
     Kind kind;
     int a, b, scale, w, up, down;
@@ -56,7 +56,9 @@ struct Typesetter {
         return int(boxes.size())-1;
     }
     int literal(int a, int b, int z) {
-        return add({glyphs,a,b,z,std::max(1,b-a)*advance(z),z/2,z/2,{}});
+        int width=a==b ? template_width(z) : 0;
+        for (int i=a;i<b;++i) width+=math_advance(s[i],z);
+        return add({glyphs,a,b,z,width,z/2,z/2,{}});
     }
     int join(int a, int b, int z, std::vector<int> ids,Kind kind=sequence) {
         Box box{kind,a,b,z,0,z/2,z/2,std::move(ids)};
@@ -90,7 +92,7 @@ struct Typesetter {
             int value=parse(open+1,comma,z);
             const auto& sub=boxes[base];
             const auto& arg=boxes[value];
-            return add({logarithm,open,end+1,z,sub.w+2*advance(z)+arg.w,
+            return add({logarithm,open,end+1,z,sub.w+2*math_advance('(',z)+arg.w,
                         std::max(z/2,arg.up),std::max(arg.down,sub.up+sub.down),{base,value}});
         }
         std::vector<int> parts{literal(open,open+1,z)};
@@ -198,7 +200,7 @@ struct Typesetter {
             // A directly typed name can precede its parentheses, or a user
             // may still be repairing an incomplete call.
             if (name) {
-                parts.push_back(add({root_name,i,i+4,z,advance(z),z/2+5,z/2,{}}));
+                parts.push_back(add({root_name,i,i+4,z,template_width(z),z/2+5,z/2,{}}));
                 i+=4;
             } else {
                 parts.push_back(literal(i,i+1,z));
@@ -403,9 +405,10 @@ struct Typesetter {
             if (v.a==v.b) view.marks.push_back({Mark::slot,x+2,y-v.up+3,v.w-4,v.scale-6,0,0,v.a});
             for (int i=v.a; i<v.b; ++i) {
                 stop(i,x,y,v.scale);
+                const int width=math_advance(s[i],v.scale);
                 view.marks.push_back({s[i]=='*' ? Mark::dot : Mark::letter,
-                                      x,y-v.up,advance(v.scale),v.scale,v.scale,s[i],i});
-                x+=advance(v.scale);
+                                      x,y-v.up,width,v.scale,v.scale,s[i],i});
+                x+=width;
             }
             stop(v.b,x,y,v.scale);
         } else if (v.kind==sequence) {
@@ -413,7 +416,7 @@ struct Typesetter {
         } else if (v.kind==logarithm) {
             const auto& base=boxes[v.children[0]];
             const auto& value=boxes[v.children[1]];
-            const int w=advance(v.scale);
+            const int w=math_advance('(',v.scale);
             stop(v.a,x,y,v.scale);
             field(base,v.a,value.a,value.a,x,y+base.up,"Fill the base or press Next");
             place(v.children[0],x,y+base.up);
@@ -472,7 +475,7 @@ struct Typesetter {
                                    close(left.a,left.b)==left.b-1;
                 const auto first_stop=view.stops.size();
                 if (chained && !output) {
-                    const int w=advance(left.scale);
+                    const int w=math_advance('(',left.scale);
                     view.fields.push_back({left.a+1,left.b-1,left.a-1,left.b,left.b,
                         x+w,y,left.w-2*w,left.up,left.down,"Fill the exponent"});
                 }

@@ -648,7 +648,7 @@ bool shows_radical(const Layout& math) {
 }
 
 void wrapped_caret_checks() {
-    const std::string digits=std::string(26,'0')+"54";
+    const std::string digits=std::string(36,'0')+"54";
     auto tap_offset=[](Calculator& c,int offset) {
         const auto sheet=compose(c.ed,tall.width,tall.paper_height());
         const auto& line=row(sheet,RowKind::draft);
@@ -690,7 +690,7 @@ void wrapped_caret_checks() {
         if (pattern==3) { ed.press("2"); ed.press("Power"); }
         if (pattern==4) { ed.press("logBase"); ed.press("2"); ed.press("Next"); }
         if (pattern==1 || pattern==2) ed.press("Frac");
-        ed.press(std::string(pattern==3 ? 38 : 28,'1'));
+        ed.press(std::string(pattern==3 ? 48 : 38,'1'));
         if (pattern==1 || pattern==2) { ed.press("Next"); ed.press("4"); }
         const auto narrow=ed.draft_layout(tall.width-2*Worksheet::margin);
         const auto full=ed.draft_layout(wide.width-2*Worksheet::margin);
@@ -710,7 +710,7 @@ void wrapped_caret_checks() {
             c.route.tap(sheet,line.x+left.x+1,line.axis+left.y);
             check(ed.cursor==0,"tap on the left of the hook places the caret before the radical");
             c.press(0x82);
-            check(ed.input=="2sqrt("+std::string(28,'1')+")","rotation cannot split a radical name");
+            check(ed.input=="2sqrt("+std::string(38,'1')+")","rotation cannot split a radical name");
             c.chord(0xc0,0xc2);
             const auto inside=line.math.caret(5);
             c.route.tap(sheet,line.x+inside.x+1,line.axis+inside.y);

@@ -24,7 +24,7 @@ void type(Editor& editor,const std::string& text) {
 void tap_digit_end(Editor& ed,char ch) {
     auto view=ed.draft_layout();
     for (const auto& m:view.marks) if (m.character==ch) {
-        ed.cursor=view.hit(m.x+6*m.font_px/8-2,m.y+m.font_px/2);
+        ed.cursor=view.hit(m.x+m.w-2,m.y+m.h/2);
         return;
     }
     std::exit(2);
@@ -97,13 +97,13 @@ void history_checks() {
               "large answer rows are contiguous and aligned at the right");
         visible=part.end;
     }
-    check(visible==201 && full.math.rows.size()==4 && full.math.marks.empty(),
+    check(visible==201 && full.math.rows.size()==3 && full.math.marks.empty(),
           "all 201 digits are laid out without a glyph allocation per character");
     const auto& tail=full.math.rows.back();
     check(large.tap(wide,1250,full.axis+tail.top+6) && full.selected(wide),
           "select the last row of a large answer");
     full.select_range(wide,full.x+tail.x,full.axis+tail.top+6,
-                      full.x+tail.x+30,full.axis+tail.top+6);
+                      full.x+tail.x+math_advance('0',full.math.plain_size)+2,full.axis+tail.top+6);
     wide.press("Enter");
     check(wide.input=="00","copy part of the final row of a large integer");
     wide.press("Clear");
@@ -194,12 +194,14 @@ void operator_display_checks() {
     for (const auto& mark:fraction.marks) if (mark.kind==Mark::slot) ++slots;
     check(slots==1 && fraction.fields.size()==2,"only the empty denominator has a template slot");
     Editor edge;
-    edge.press(std::string(50,'1')); edge.press("*");
-    const auto exact=edge.draft_layout(1232);
-    check(exact.rows.empty() && exact.width==1224 && exact.caret(edge.cursor).x==1224,
+    edge.press(std::string(64,'1')); edge.press("*");
+    const int edge_width=65*math_advance('1',32);
+    const auto exact=edge.draft_layout(edge_width);
+    check(exact.rows.empty() && exact.marks.size()==65 && exact.width==edge_width &&
+          exact.caret(edge.cursor).x==edge_width,
           "operator at right edge does not wrap an empty slot");
     edge.press("2");
-    check(edge.draft_layout(1232).rows.size()==2,"real operand triggers wrapping");
+    check(edge.draft_layout(edge_width).rows.size()==2,"real operand triggers wrapping");
 }
 
 void product_cursor_checks(const Editor& recalled) {
@@ -372,16 +374,17 @@ void history_hit_checks() {
           "tap the padded right edge of an original in the retained sheet");
 
     Editor wide;
-    wide.history.push_back({"1",std::string(75,'4'),{}});
+    wide.history.push_back({"1",std::string(85,'4'),{}});
     auto wrapped=compose(wide,1280,300);
     const auto& wide_answer=row(wrapped,RowKind::answer);
+    check(wide_answer.math.rows.size()==2,"compact answer needs two rows in landscape");
     const auto& tail=wide_answer.math.rows.back();
     const int y=wide_answer.axis+tail.top+5;
-    check(wide_answer.math.rows.size()==2 && !wrapped.tap(wide,30,y) && wide.input.empty(),
+    check(!wrapped.tap(wide,30,y) && wide.input.empty(),
           "empty space before the short final row ignores taps");
     check(wrapped.tap(wide,1255,y) && wide_answer.selected(wide) && wide.input.empty(),
           "tap on the continuation selects the whole answer");
-    check(wrapped.tap(wide,1255,y) && wide.input==std::string(75,'4'),
+    check(wrapped.tap(wide,1255,y) && wide.input==std::string(85,'4'),
           "confirm on a continuation to recall the full answer");
 }
 
@@ -788,7 +791,7 @@ void missing_field_checks() {
 }
 
 void wrapping_checks() {
-    check(!openpicalc::diagnostics::check_long_draft(1280,300),"edit the beginning of a wrapped 61-digit answer");
+    check(!openpicalc::diagnostics::check_long_draft(1280,300),"edit the beginning of a wrapped 81-digit answer");
     Editor ed;
     ed.history.push_back({"x^2","1/2",{}});
     auto short_sheet=compose(ed,1280,300);
@@ -807,7 +810,7 @@ void wrapping_checks() {
           "move the complete answer below when the pair no longer fits");
 
     for (auto key:{"Frac","9","Next","5","Next"}) ed.press(key);
-    for (int i=0;i<30;++i) type(ed,"+1");
+    for (int i=0;i<31;++i) type(ed,"+1");
     auto sheet=compose(ed,1280,300);
     const auto& draft=row(sheet,RowKind::draft);
     check(draft.math.rows.size()==2 && draft.math.caret(ed.cursor).y>0 &&
@@ -817,14 +820,14 @@ void wrapping_checks() {
     check(sheet.tap(ed,draft.x+five.x,draft.axis+five.y) && ed.cursor==6,
           "tap denominator on first line of a wrapped formula");
     ed.press("Del"); ed.press("3"); ed.press("Enter");
-    check(ed.result=="33","wrapped denominator edit evaluates 9/3 plus thirty ones");
+    check(ed.result=="34","wrapped denominator edit evaluates 9/3 plus 31 ones");
 
     Editor number;
     number.press(std::string(90,'7'));
     auto narrow=compose(number,320,180);
     const auto& digits=row(narrow,RowKind::draft);
     auto last=digits.math.caret(number.cursor);
-    check(digits.math.rows.size()==9 && digits.axis+last.y+last.height/2<=180,
+    check(digits.math.rows.size()==7 && digits.axis+last.y+last.height/2<=180,
           "follow the final caret below a screenful of wrapped input");
     number.cursor=0;
     auto first=compose(number,320,180);
@@ -834,12 +837,13 @@ void wrapping_checks() {
     check(first_line.axis==row(retained,RowKind::draft).axis+first.scroll &&
           first.scroll<=retained.scroll_limit,"retained scroll starts at the same wrapped position");
     const auto& second=first_line.math.rows.at(1);
-    first.tap(number,first_line.x+24,first_line.axis+second.top+16);
-    check(number.cursor==12,"tap second line maps to original source offset");
+    const int pos=second.begin+1;
+    first.tap(number,first_line.x+math_advance('7',32)-2,first_line.axis+second.top+16);
+    check(number.cursor==pos,"tap second line maps to original source offset");
     number.press("3");
-    check(number.input.at(12)=='3' && number.cursor==13,"edit the second line in place");
+    check(number.input.at(pos)=='3' && number.cursor==pos+1,"edit the second line in place");
     number.press("Undo");
-    check(number.input==std::string(90,'7') && number.cursor==12,"undo restores the wrapped caret");
+    check(number.input==std::string(90,'7') && number.cursor==pos,"undo restores the wrapped caret");
 
     Editor long_pair;
     long_pair.history.push_back({std::string(85,'8'),std::string(85,'8'),{}});
@@ -848,8 +852,10 @@ void wrapping_checks() {
     const auto& answer=row(both,RowKind::answer);
     check(input.math.rows.size()==2 && answer.math.rows.size()==2 && input.bottom<=answer.top,
           "long input and output use separate sets of lines");
-    const auto& first_digit=input.math.marks.at(60);
-    const auto& last_digit=input.math.marks.at(63);
+    const int split=input.math.rows.at(1).begin;
+    const auto& first_digit=input.math.marks.at(split-2);
+    const auto& last_digit=input.math.marks.at(split+1);
+    check(first_digit.y!=last_digit.y,"the selected digits straddle the visual break");
     both.tap(long_pair,input.x+first_digit.x,input.axis);
     input.select_range(long_pair,input.x+first_digit.x+5,input.axis,
                        input.x+last_digit.x+5,input.axis+last_digit.y+10);
@@ -1157,8 +1163,9 @@ void fraction_selection_checks() {
     }
 
     Editor wide;
-    const std::string numerator="123456789012345678901234567890";
-    wide.history.emplace_back("("+numerator+")/(5)","24691357802469135780246913578",std::vector<int>{32});
+    const std::string numerator="1234567890123456789012345678900000000000";
+    wide.history.emplace_back("("+numerator+")/(5)","246913578024691357802469135780000000000",
+                              std::vector<int>{int(numerator.size())+2});
     wide.latest_large=true;
     wide.select_history(0,false);
     const auto portrait=vertical_sheet(wide,720,592);
@@ -1639,7 +1646,7 @@ void keyboard_handoff_checks(bool reverse) {
     check(answer.math.plain_size>0 && !answer.math.rows.empty() && answer.math.rows.back().begin<=448 &&
           answer.math.rows.back().end==452,"the final landscape row contains all four target digits");
     const auto& tail=answer.math.rows.back();
-    const int step=(6*answer.math.plain_size+4)/8;
+    const int step=math_advance('0',answer.math.plain_size);
     const int x=answer.x+tail.x+tail.width-step/2, y=answer.axis+(tail.top+tail.bottom)/2;
     const int start=reverse ? x : x-3*step, end=reverse ? x-3*step : x;
     check(route.tap(page,start,y)==InputUpdate::repaint && answer.select_range(ed,start,y,end,y) &&
@@ -1902,15 +1909,15 @@ void approximation_checks() {
               geometry.header_hit(geometry.width-150,12)=="Angle","approx button bounds avoid angle");
     }
     Editor wrapped;
-    // Compact digits are 20 px wide, with 646 px after the prefix.
-    for (int len:{32,33,101,160}) {
+    // Compact digits are 16 px wide, with 646 px after the prefix.
+    for (int len:{40,41,101,160}) {
         wrapped.history.emplace_back("x+1",std::string(len,'7'));
         wrapped.history.back().approximate=true;
         const auto sheet=compose(wrapped,720,592);
         const auto& line=row(sheet,RowKind::answer,wrapped.history.size()-1);
-        check(line.approx_width==26 && line.math.rows.empty()==(len==32) &&
+        check(line.approx_width==26 && line.math.rows.empty()==(len==40) &&
               line.approx_left()>=Worksheet::margin && line.x+line.math.width<=720-Worksheet::margin &&
-              line.contains(line.approx_left(),line.axis),"approximate answer wraps at 33 compact digits and keeps its margin");
+              line.contains(line.approx_left(),line.axis),"approximate answer wraps at 41 compact digits and keeps its margin");
         const auto& expression=row(sheet,RowKind::expression,wrapped.history.size()-1);
         check(expression.axis!=line.axis || expression.x+expression.math.width+2*SheetLine::padding <
               line.approx_left(),"approx marker does not steal the original expression");
