@@ -43,15 +43,15 @@ void history_checks() {
     const auto& answer=row(fresh,RowKind::answer);
     check(editor.input.empty() && editor.latest_large && editor.history.size()==1,"Enter commits one immutable pair and opens a draft");
     check(expr.x==24 && expr.axis==answer.axis && answer.x+answer.math.width==1256,"short fractions share one axis at opposite margins");
-    check(answer.math.marks.back().font_px==32,"newest answer stays large");
+    check(answer.math.marks.back().font_px==active_math_size && expr.math.marks.back().font_px==active_math_size,"newest answer stays large");
     editor.press("Enter"); editor.press("Right");
     check(editor.latest_large && editor.history.size()==1,"empty Enter and navigation preserve display size");
     type(editor,"factor(x^2-1)");
     const auto small=compose(editor,1280,300);
-    check(editor.input=="factor(x^2-1)" && row(small,RowKind::answer).math.marks.back().font_px==26,
+    check(editor.input=="factor(x^2-1)" && row(small,RowKind::answer).math.marks.back().font_px==history_math_size,
           "first new input shrinks previous pair");
-    auto superscript=layout("x^2",false,26);
-    check(superscript.marks.back().font_px==20,"compact exponent stays legible");
+    auto superscript=layout("x^2",false,history_math_size);
+    check(superscript.marks.back().font_px==28,"compact exponent stays legible");
     editor.press("Clear");
     const auto& restored=row(small,RowKind::expression);
     small.tap(editor,restored.x+2,restored.axis);
@@ -97,7 +97,7 @@ void history_checks() {
               "large answer rows are contiguous and aligned at the right");
         visible=part.end;
     }
-    check(visible==201 && full.math.rows.size()==3 && full.math.marks.empty(),
+    check(visible==201 && full.math.rows.size()==4 && full.math.marks.empty(),
           "all 201 digits are laid out without a glyph allocation per character");
     const auto& tail=full.math.rows.back();
     check(large.tap(wide,1250,full.axis+tail.top+6) && full.selected(wide),
@@ -195,7 +195,7 @@ void operator_display_checks() {
     check(slots==1 && fraction.fields.size()==2,"only the empty denominator has a template slot");
     Editor edge;
     edge.press(std::string(64,'1')); edge.press("*");
-    const int edge_width=65*math_advance('1',32);
+    const int edge_width=65*math_advance('1',active_math_size);
     const auto exact=edge.draft_layout(edge_width);
     check(exact.rows.empty() && exact.marks.size()==65 && exact.width==edge_width &&
           exact.caret(edge.cursor).x==edge_width,
@@ -827,18 +827,19 @@ void wrapping_checks() {
     auto narrow=compose(number,320,180);
     const auto& digits=row(narrow,RowKind::draft);
     auto last=digits.math.caret(number.cursor);
-    check(digits.math.rows.size()==7 && digits.axis+last.y+last.height/2<=180,
+    check(digits.math.rows.size()==9 && digits.axis+last.y+last.height/2<=180,
           "follow the final caret below a screenful of wrapped input");
     number.cursor=0;
     auto first=compose(number,320,180);
     const auto& first_line=row(first,RowKind::draft);
-    check(first_line.axis>=16 && first.scroll>0,"moving to the start reveals the first line");
+    const auto leading=first_line.math.caret(0);
+    check(first_line.axis+leading.y>=leading.height/2 && first.scroll>0,"moving to the start reveals the first line");
     auto retained=vertical_sheet(number,320,180);
     check(first_line.axis==row(retained,RowKind::draft).axis+first.scroll &&
           first.scroll<=retained.scroll_limit,"retained scroll starts at the same wrapped position");
     const auto& second=first_line.math.rows.at(1);
     const int pos=second.begin+1;
-    first.tap(number,first_line.x+math_advance('7',32)-2,first_line.axis+second.top+16);
+    first.tap(number,first_line.x+math_advance('7',active_math_size)-2,first_line.axis+second.top+active_math_size/2);
     check(number.cursor==pos,"tap second line maps to original source offset");
     number.press("3");
     check(number.input.at(pos)=='3' && number.cursor==pos+1,"edit the second line in place");
@@ -882,21 +883,29 @@ void draft_space_checks() {
     Editor ed;
     for (int count=0;count<=32;++count) {
         if (count==0 || count==2 || count==8 || count==32) {
-            const auto sheet=compose(ed,1280,300);
+            const Workspace portrait{720,1280,false};
+            const int height=portrait.paper_height();
+            const auto sheet=compose(ed,portrait.width,height);
             const auto& draft=row(sheet,RowKind::draft);
             auto caret=draft.math.caret(ed.cursor);
-            check(draft.bottom-draft.top==84 && draft.axis-draft.top==42 &&
-                  draft.bottom-draft.axis-caret.height/2==26,"center short draft with 26px below the caret");
-            if (count>=2) check((count==2 ? draft.bottom<300 : draft.bottom==300) &&
-                row(sheet,RowKind::answer,count-2).math.caret(0).height==26,
+            check(caret.height==active_math_size && draft.axis-draft.top-caret.height/2==26 &&
+                  draft.bottom-draft.axis-caret.height/2==26,"keep 26px above and below the draft caret");
+            if (count>=2) check((count==2 ? draft.bottom<height : draft.bottom==height) &&
+                row(sheet,RowKind::answer,count-2).math.caret(0).height==history_math_size,
                 "full history reserves bottom draft space at compact history size");
+            if (count==2) {
+                const auto tight=compose(ed,1280,300);
+                const auto& d=row(tight,RowKind::draft);
+                check(d.bottom==300 && row(tight,RowKind::answer,0).top<0 &&
+                      d.axis+caret.height/2<=300,"clip the oldest row first on a short display");
+            }
         }
         if (count<32) { type(ed,"9/12"); ed.press("Enter"); }
     }
     ed.press("Frac"); ed.press("9"); ed.press("Next"); ed.press("5");
     auto sheet=compose(ed,1280,300);
     const auto& single=row(sheet,RowKind::draft);
-    check(single.bottom-single.top==84,"one-level fraction fits the reserved draft");
+    check(single.bottom-single.top==2*active_math_size+20,"one-level fraction grows with the formula size");
     ed.press("Power"); ed.press("2");
     auto nested=compose(ed,1280,300);
     const auto& draft=row(nested,RowKind::draft);
@@ -1909,15 +1918,16 @@ void approximation_checks() {
               geometry.header_hit(geometry.width-150,12)=="Angle","approx button bounds avoid angle");
     }
     Editor wrapped;
-    // Compact digits are 16 px wide, with 646 px after the prefix.
-    for (int len:{40,41,101,160}) {
+    // Account for the approximation sign before fitting the first row.
+    const int capacity=(720-2*Worksheet::margin-history_math_size)/math_advance('7',history_math_size);
+    for (int len:{capacity,capacity+1,101,160}) {
         wrapped.history.emplace_back("x+1",std::string(len,'7'));
         wrapped.history.back().approximate=true;
         const auto sheet=compose(wrapped,720,592);
         const auto& line=row(sheet,RowKind::answer,wrapped.history.size()-1);
-        check(line.approx_width==26 && line.math.rows.empty()==(len==40) &&
+        check(line.approx_width==history_math_size && line.math.rows.empty()==(len==capacity) &&
               line.approx_left()>=Worksheet::margin && line.x+line.math.width<=720-Worksheet::margin &&
-              line.contains(line.approx_left(),line.axis),"approximate answer wraps at 41 compact digits and keeps its margin");
+              line.contains(line.approx_left(),line.axis),"approximate answer wraps just past the available width and keeps its margin");
         const auto& expression=row(sheet,RowKind::expression,wrapped.history.size()-1);
         check(expression.axis!=line.axis || expression.x+expression.math.width+2*SheetLine::padding <
               line.approx_left(),"approx marker does not steal the original expression");

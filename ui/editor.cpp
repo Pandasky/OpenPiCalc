@@ -307,7 +307,7 @@ static std::string evaluation_text(std::string_view input,const std::vector<int>
 }
 
 Layout Editor::draft_layout(int width) const {
-    auto draft=layout(input,false,32,&fraction_bars,false,width);
+    auto draft=layout(input,false,active_math_size,&fraction_bars,false,width);
     for (auto& mark:draft.marks) {
         if (mark.kind==Mark::dot && !recalled_dots[mark.source]) mark.kind=Mark::times;
     }

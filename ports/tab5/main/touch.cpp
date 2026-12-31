@@ -168,8 +168,8 @@ void draw_math_char(char ch,bool italic,int x,int y,int w,int h,uint32_t color) 
         if (ch=='+') screen.fillRect(cx-thick/2,cy-radius,thick,2*radius,color);
         return;
     }
-    static MathFace upright(lgfx::fonts::FreeSerif18pt7b);
-    static MathFace slanted(lgfx::fonts::FreeSerifItalic18pt7b);
+    static MathFace upright(lgfx::fonts::FreeSerif24pt7b);
+    static MathFace slanted(lgfx::fonts::FreeSerifItalic24pt7b);
     auto& face=italic ? slanted : upright;
     const auto code=static_cast<unsigned char>(ch);
     if (code<face.font.first || code>face.font.last) {
@@ -181,10 +181,10 @@ void draw_math_char(char ch,bool italic,int x,int y,int w,int h,uint32_t color) 
     if (!glyph.width) return;
     lgfx::TextStyle style;
     style.fore_rgb888=style.back_rgb888=color; // transparent over selection or field fill
-    // Both faces fit a common 34-pixel line with a baseline at three quarters.
+    // Both faces fit a common 46-pixel line with a baseline at three quarters.
     // Reserve a one-pixel gap before the caret at the penultimate column.
-    style.size_y=h/34.0f;
-    style.size_x=std::min(h/30.0f,float(w-3)/glyph.width);
+    style.size_y=h/46.0f;
+    style.size_x=std::min(h/40.0f,float(w-3)/glyph.width);
     const int sx=int(style.size_x*65536);
     const int left=x+(w-((glyph.width*sx)>>16))/2-1-((glyph.xOffset*sx)>>16);
     int32_t filled=0;

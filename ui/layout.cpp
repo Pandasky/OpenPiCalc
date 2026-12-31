@@ -502,7 +502,7 @@ const std::bitset<Editor::limit>* Editor::history_highlights() {
     if (text.size()>limit || (text.find_first_of("(^")==text.npos &&
                              text.find("sqrt")==text.npos)) return nullptr;
     Typesetter t{text,true,selection->answer ? nullptr : &item.fraction_bars,true};
-    const int root=t.parse(0,int(text.size()),32);
+    const int root=t.parse(0,int(text.size()),active_math_size);
     t.place(root,0,0);
     std::vector<LogSpan> logs;
     for (const auto& box:t.boxes) if (box.kind==logarithm)
@@ -520,7 +520,7 @@ bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
     // The user selects visible glyphs. Complete only crossed template boundaries,
     // from innermost to outermost, leaving a single selected field on its own.
     Typesetter t{text,false,&bars,true};
-    t.parse(0,int(text.size()),32);
+    t.parse(0,int(text.size()),active_math_size);
     for (const auto& box:t.boxes) {
         // A radical's strokes all refer to the first byte of "sqrt(". If
         // selected without a radicand, keep the incomplete call, never just "s".
@@ -544,7 +544,7 @@ bool restore_fractions(std::string& text,std::vector<int>& bars,int room) {
     if (!uses_math_characters(text)) return true;
     Typesetter t{text,false,&bars,true};
     if (!t.stack_linear) return true;
-    t.parse(0,int(text.size()),32);
+    t.parse(0,int(text.size()),active_math_size);
     // Validate every division before falling back to the unmodified source.
     // A trailing "2/" is still incomplete even if earlier fractions fill the draft.
     int length=int(text.size());
@@ -588,10 +588,10 @@ Layout layout(std::string_view text,bool result,int font_px,const std::vector<in
     int id=t.parse(0,int(text.size()),font_px);
     // Fit a slightly oversized radical, including stacked fractions, on one
     // line. Skip reparsing if even a 25% reduction could not fit it.
-    if (max_width>0 && t.boxes[id].w>max_width && font_px>26 &&
+    if (max_width>0 && t.boxes[id].w>max_width && font_px>history_math_size &&
         t.boxes[id].w*3<=max_width*4 &&
         std::any_of(t.boxes.begin(),t.boxes.end(),[](const Box& b){return b.kind==radical;})) {
-        for (int size=font_px-2;size>=26;size-=2) {
+        for (int size=font_px-2;size>=history_math_size;size-=2) {
             Typesetter compact{text,result,fraction_bars,stack_linear};
             int root=compact.parse(0,int(text.size()),size);
             if (compact.boxes[root].w>max_width) continue;

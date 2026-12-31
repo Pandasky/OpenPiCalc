@@ -31,8 +31,8 @@ void selection_scroll_checks() {
                   "digit edges on both sides of a decimal point belong to the digits");
         }
         const auto normal=layout("sin(x)+1.2");
-        check(normal.width<10*math_advance('0',32) && dot.w<line.math.marks.front().w &&
-              math_advance('0',32)==math_advance('1',32),
+        check(normal.width<10*math_advance('0',active_math_size) && dot.w<line.math.marks.front().w &&
+              math_advance('0',active_math_size)==math_advance('1',active_math_size),
               "narrow punctuation and letters save space without changing digit alignment");
         for (const auto& m:normal.marks)
             check(normal.caret(m.source).x==m.x && normal.hit(m.x,0)==m.source &&
@@ -142,14 +142,19 @@ void selection_scroll_checks() {
     // parentheses remain visible and the raw history retains the Giac text.
     {
         Editor long_root;
-        const std::string text=std::string(33,'1')+"+sqrt(9)+"+std::string(420,'2');
+        const int columns=(portrait.width-2*Worksheet::margin)/math_advance('1',active_math_size);
+        const std::string text=std::string(columns-2,'1')+"+sqrt(9)+"+std::string(420,'2');
         long_root.history.emplace_back("x",text);
         long_root.latest_large=true;
         const auto narrow=vertical_sheet(long_root,portrait.width,height);
         const auto& answer=row(narrow,RowKind::answer);
         const auto& second=answer.math.rows.at(1);
         const int size=answer.math.plain_size, root=int(text.find("sqrt"));
-        const int hook=24, paren=math_advance('(',size), digit=math_advance('9',size);
+        const int hook=plain_text::advance(text,root,root+4,size);
+        const int paren=math_advance('(',size), digit=math_advance('9',size);
+        const int remaining=portrait.width-2*Worksheet::margin-answer.math.rows.front().width;
+        check(remaining>=hook && remaining<hook+paren+digit,
+              "the sign alone fits but its argument would be stranded");
         check(answer.math.marks.empty() && second.begin==root && plain_text::root(text,second.begin) &&
               plain_text::offset(text,second,root+7,size)==hook+2*paren+digit &&
               plain_text::hit(text,second,hook+paren,size)==root+5,

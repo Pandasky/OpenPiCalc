@@ -628,7 +628,9 @@ void radical_drag_checks() {
         const auto sheet=compose(ed,view.width,view.paper_height());
         const auto& line=row(sheet,RowKind::expression);
         c.route.tap(sheet,line.x+8,line.axis);
-        const int y=line.axis-21, hook=line.x+8, digit=line.x+34;
+        const auto numerator=line.math.caret(5);
+        const int y=line.axis+numerator.y, hook=line.x+8;
+        const int digit=line.x+numerator.x+math_advance('9',numerator.height)/2;
         check(line.select_range(ed,reverse ? digit : hook,y,reverse ? hook : digit,y) &&
               ed.history_selected(0) && ed.history_selected(5) && !ed.history_selected(7),
               "drag highlights the radical hook and numerator, leaving out the bar");
@@ -761,16 +763,16 @@ void wrapped_fraction_checks() {
     for (const std::string prefix:{"4^","1/"}) {
         bars={int(prefix.size())+bar};
         const auto text=prefix+fraction;
-        check(letters(layout(text,false,32,&bars,true,160))==prefix+"("+fraction+")",
+        check(letters(layout(text,false,active_math_size,&bars,true,160))==prefix+"("+fraction+")",
               "linear fallback preserves a fraction used as exponent or divisor");
     }
     bars={bar};
-    check(letters(layout(fraction+"^2",false,32,&bars,true,160))=="("+fraction+")^2",
+    check(letters(layout(fraction+"^2",false,active_math_size,&bars,true,160))=="("+fraction+")^2",
           "linear fallback preserves a fraction used as power base");
     bars.clear();
     for (bool shared:{false,true}) {
         if (shared) bars={4+bar};
-        const auto wrapped=layout("sqrt"+fraction,false,32,&bars,true,160);
+        const auto wrapped=layout("sqrt"+fraction,false,active_math_size,&bars,true,160);
         check(shows_radical(wrapped) && letters(wrapped)==(shared ? fraction : numerator+"/(4)"),
               "a narrow radical still distinguishes an inner fraction from division outside it");
         // The same source has different root scopes depending on the Frac marker.

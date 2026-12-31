@@ -741,6 +741,9 @@ inline const char* check_long_draft(int width,int height) {
             ++digits;
         }
         const auto first=math.caret(5);
+        if (count==28 && (!math.rows.empty() || math.width>720-2*ui::Worksheet::margin ||
+            first.height<ui::history_math_size || first.height>=ui::active_math_size))
+            return "fit compact root";
         if (digits!=count || hooks!=1 || math.hit(first.x,first.y)!=5 ||
             math.move(5,"Next")!=int(root.input.size()) ||
             (count==60 && math.rows.size()<2)) return "wrapped root";

@@ -18,6 +18,10 @@ inline bool uses_math_characters(std::string_view text) {
     return text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-*/^()=,")==text.npos;
 }
 
+// The draft and newest result share a scale. Earlier history stays one step smaller.
+inline constexpr int active_math_size=42;
+inline constexpr int history_math_size=36;
+
 // Advances in a 32 px math row, rounded up for small scripts. Keep digits
 // tabular and reserve the same space for an entered or recalled product.
 constexpr int math_advance(char ch,int height) {
@@ -237,7 +241,7 @@ bool include_hidden_delimiters(std::string_view text,const std::vector<int>& bar
                                int& begin,int& end);
 
 // Coordinates are relative to the left edge and the expression's math axis.
-Layout layout(std::string_view text, bool result = false, int font_px = 32,
+Layout layout(std::string_view text, bool result = false, int font_px = active_math_size,
               const std::vector<int>* fraction_bars = nullptr,bool stack_linear = false,
               int max_width=0);
 }

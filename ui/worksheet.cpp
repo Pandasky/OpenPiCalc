@@ -44,7 +44,9 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
     sheet.scroll=std::max(0,scroll);
     int y=height+sheet.scroll;
     auto append=[&](RowKind kind,size_t index,Layout math) {
-        const int min_height=kind==RowKind::draft ? std::min(84,height) : 40;
+        // Retain the space above and below a single editing line as its font changes.
+        constexpr int draft_padding=26;
+        const int min_height=kind==RowKind::draft ? std::min(active_math_size+2*draft_padding,height) : 40;
         const int band=std::max(min_height,math.above+math.below+10);
         int axis=y-band+(band-math.above-math.below)/2+math.above;
         const bool right=kind==RowKind::answer || kind==RowKind::progress;
@@ -69,11 +71,11 @@ static Worksheet compose_rows(const Editor& editor,int width,int height,int scro
         if (!message.empty())
             append(RowKind::progress,0,plain(message,24,available,RowKind::progress));
         if (retain || y>0)
-            append(RowKind::submitted,0,layout(staged->input,false,32,&staged->fraction_bars,true,available));
+            append(RowKind::submitted,0,layout(staged->input,false,active_math_size,&staged->fraction_bars,true,available));
     }
     for (size_t i=editor.history.size(); i>0 && (retain || y>0); --i) {
         const auto& entry=editor.history[i-1];
-        int size=i==editor.history.size() && editor.latest_large ? 32 : 26;
+        const int size=i==editor.history.size() && editor.latest_large ? active_math_size : history_math_size;
         y-=6;
         const int prefix=entry.approximate ? size : 0;
         const int answer_width=std::max(1,available-prefix);
