@@ -1,4 +1,5 @@
 #include "touch.hpp"
+#include "math_raster.hpp"
 #include "a164.hpp"
 #include "editor.hpp"
 #include "input.hpp"
@@ -183,12 +184,13 @@ void draw_math_char(char ch,bool italic,int x,int y,int w,int h,uint32_t color) 
     style.fore_rgb888=style.back_rgb888=color; // transparent over selection or field fill
     // Both faces fit a common 46-pixel line with a baseline at three quarters.
     // Reserve a one-pixel gap before the caret at the penultimate column.
-    style.size_y=h/46.0f;
+    const auto raster=openpicalc::tab5::math_raster(h,-face.metrics.y_offset,glyph.yOffset+glyph.height);
+    style.size_y=raster.size_y();
     style.size_x=std::min(h/40.0f,float(w-3)/glyph.width);
     const int sx=int(style.size_x*65536);
     const int left=x+(w-((glyph.width*sx)>>16))/2-1-((glyph.xOffset*sx)>>16);
     int32_t filled=0;
-    face.font.drawChar(&screen,left,y+3*h/4,code,&style,&face.metrics,filled);
+    face.font.drawChar(&screen,left,y+raster.baseline,code,&style,&face.metrics,filled);
 }
 void draw_layout(const Layout& view,int x,int y,uint32_t color) {
     for (const auto& mark:view.marks) {

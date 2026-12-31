@@ -5,6 +5,7 @@
 #include "../ui/keyboard.hpp"
 #include "../ui/worksheet.hpp"
 #include "../ports/tab5/main/display_pages.hpp"
+#include "../ports/tab5/main/math_raster.hpp"
 #include "../ports/tab5/main/response_probe.hpp"
 #include "../ports/tab5/main/editor_checks.hpp"
 #include "../ports/tab5/main/memory_workload.hpp"
@@ -2064,7 +2065,37 @@ void catalog_checks() {
 #include "short_taps.hpp"
 #include "submission.hpp"
 
+void math_raster_checks() {
+    using openpicalc::tab5::math_raster;
+    // FreeSerif24pt7b 0,3,5,6,8,9 and italic x end two rows below
+    // the baseline. The upright left parenthesis ends nine rows below.
+    constexpr int ascent=33;
+    const auto last_row=[](int height,int end) {
+        const auto r=math_raster(height,ascent,end-ascent);
+        const int sy=int(r.size_y()*65536);
+        return (end*sy>>16)-((end-1)*sy>>16);
+    };
+    check(last_row(active_math_size,35)==1 && last_row(history_math_size,42)==1,
+          "preserve the curved lower edge in drafts, recent answers and compact history");
+
+    bool inside=true, stable=true;
+    for (int height=20;height<=active_math_size;height+=2) {
+        const int original=height*65536/46;
+        // Bottom offsets in the two 24pt faces, including tall descenders.
+        for (int end:{10,14,19,20,25,34,35,37,38,40,41,42,43,44}) {
+            const auto r=math_raster(height,ascent,end-ascent);
+            const int sy=int(r.size_y()*65536);
+            const int top=r.baseline+(-ascent*sy>>16);
+            inside &= top>=0 && top+(end*sy>>16)<=height && last_row(height,end)==1;
+            if ((end*original>>16)!=((end-1)*original>>16))
+                stable &= sy==original && r.baseline==3*height/4;
+        }
+    }
+    check(inside && stable,"all math sizes preserve the last row within the cell and leave intact glyphs alone");
+}
+
 int main() {
+    math_raster_checks();
     input_parity::checks();
     number_input::checks();
     submission_checks();
