@@ -791,7 +791,17 @@ inline const char* check_long_draft(int width,int height) {
         ui::Editor draft;
         draft.press("Frac");
         draft.press(std::string(38,'1'));
-        draft.press("Next"); draft.press("4");
+        draft.press("Next");
+        {
+            const auto empty=draft.draft_layout(720-2*ui::Worksheet::margin);
+            const auto slot=std::find_if(empty.marks.begin(),empty.marks.end(),[](const auto& m) {
+                return m.kind==ui::Mark::slot;
+            });
+            if (!empty.literal || slot==empty.marks.end() || slot->source!=draft.cursor ||
+                empty.hit(slot->x+slot->w-1,slot->y+slot->h/2)!=draft.cursor)
+                return "missing wrapped denominator";
+        }
+        draft.press("4");
         const int bar=draft.fraction_bars.front();
         const auto text=draft.draft_layout(720-2*ui::Worksheet::margin);
         const auto gap=text.caret(bar+1);

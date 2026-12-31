@@ -696,6 +696,75 @@ void slot_hit_checks() {
     }
 }
 
+void wrapped_slot_checks() {
+    const std::string digits=std::string(36,'0')+"54";
+    for (bool numerator:{false,true}) {
+        Calculator c;
+        auto& ed=c.ed;
+        ed.press("Frac");
+        if (numerator) ed.press("Next");
+        ed.press(digits);
+        c.enter(false);
+        const int pos=numerator ? 1 : ed.fraction_bars.front()+2;
+        check(ed.error && ed.history.empty() && ed.cursor==pos &&
+              ed.result==(numerator ? "Fill the numerator" : "Fill the denominator"),
+              "missing-field feedback targets the empty part of a long fraction");
+        ed.press("Next");
+        const auto page=compose(ed,tall.width,tall.paper_height());
+        const auto& line=row(page,RowKind::draft);
+        const auto& marks=line.math.marks;
+        const auto it=std::find_if(marks.begin(),marks.end(),[](const Mark& m){ return m.kind==Mark::slot; });
+        check(line.math.literal && it!=marks.end() && it->source==pos && ed.cursor!=pos,
+              "the empty fraction field stays visible when focus moves away");
+        c.route.tap(page,line.x+it->x+it->w-1,line.axis+it->y+it->h/2);
+        const auto full=ed.draft_layout(wide.width-2*Worksheet::margin);
+        check(ed.cursor==pos && !full.literal && full.caret(pos).tappable,
+              "tapping a wrapped field keeps the same insertion point after docking");
+        c.press(0x85); c.press(0x84); // 54
+        c.chord(0xc0,0xc2); c.chord(0xc0,0xa6); // Undo, Redo
+        c.press(0xa0); c.enter(true);
+        check(!ed.error && ed.result=="1" && ed.history.size()==1,
+              "complete the fraction using the physical keyboard after a touch correction");
+    }
+
+    // Compare by source position. A wrapped log lists its value before its base.
+    for (auto key:{"Frac","Power","logBase","diff","sin","sqrt","(","^"}) {
+        Editor nested;
+        nested.press("sqrt"); nested.press(std::string(60,'1'));
+        if (std::string_view(key)!="Power" && std::string_view(key)!="^") nested.press("+");
+        nested.press(key);
+        std::bitset<Editor::limit+1> expected;
+        for (const auto& m:nested.draft_layout().marks)
+            if (m.kind==Mark::slot) expected.set(m.source);
+        for (auto view:{tall,wide}) {
+            const auto math=nested.draft_layout(view.width-2*Worksheet::margin);
+            auto missing=expected;
+            bool valid=math.literal && expected.any();
+            for (const auto& m:math.marks) if (m.kind==Mark::slot) {
+                const auto caret=math.caret(m.source);
+                valid &= missing.test(m.source) && caret.tappable && caret.offset==m.source &&
+                         caret.x==m.x-2 && caret.y==m.y+m.h/2 &&
+                         math.hit(m.x,m.y)==m.source && math.hit(m.x+m.w-1,m.y+m.h-1)==m.source;
+                missing.reset(m.source);
+            }
+            check(valid && missing.none(),"wrapped placeholders have distinct sources, aligned carets and tappable corners");
+        }
+    }
+
+    // Preserve original field order even when log(value,base) is shown as text.
+    Editor ed;
+    ed.press("sqrt"); ed.press(std::string(36,'0')+"79+"); ed.press("logBase");
+    ed.press("Enter");
+    check(ed.error && ed.result=="Fill the base or press Next" && ed.cursor==int(ed.input.size())-2,
+          "an empty log inside a long radical still asks for the base first");
+    ed.press("Next"); ed.press("Enter");
+    check(ed.error && ed.result=="Fill the value" && ed.input.find("log(,10)")!=std::string::npos,
+          "skipping a wrapped log base leaves the argument empty");
+    ed.press("100"); ed.press("Next"); ed.press("Next"); ed.press("Enter");
+    check(!ed.error && ed.result=="9" && ed.history.size()==1,
+          "complete the nested log and calculate the radical exactly");
+}
+
 void wrapped_caret_checks() {
     const std::string digits=std::string(36,'0')+"54";
     auto tap_offset=[](Calculator& c,int offset) {
@@ -840,6 +909,7 @@ void wrapped_fraction_checks() {
 
 void checks() {
     slot_hit_checks();
+    wrapped_slot_checks();
     wrapped_caret_checks();
     wrapped_fraction_checks();
     draft_checks();

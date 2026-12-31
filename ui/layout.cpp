@@ -6,7 +6,7 @@
 
 namespace openpicalc::ui {
 namespace {
-enum Kind { glyphs, paired_paren, sequence, fraction, power, radical, group, call, logarithm, root_open, root_close, root_name };
+enum Kind { glyphs, paired_paren, slot_delimiter, sequence, fraction, power, radical, group, call, logarithm, root_open, root_close, root_name };
 int template_width(int height) { return (6*height+4)/8; }
 struct Box {
     Kind kind;
@@ -239,6 +239,29 @@ struct Typesetter {
         } else parts.push_back(id);
     }
 
+    // Linear fallback has one part per source character. A placeholder
+    // consumes no characters, so keep it with its delimiter across a break.
+    void wrap_slots(std::vector<int>& parts,int size,int parsed) {
+        for (int i=0;i<parsed;++i) {
+            const int pos=boxes[i].a;
+            if (boxes[i].kind!=glyphs || pos!=boxes[i].b) continue;
+            if (pos>0 && s[pos-1]=='^') {
+                // A bare exponent may end at EOF or a hidden radical close.
+                const int slot=literal(pos,pos,size);
+                parts[pos-1]=join(pos-1,pos,size,{parts[pos-1],slot});
+                continue;
+            }
+            if (pos>=int(s.size()) || (s[pos]!=')' && s[pos]!=',')) continue;
+            const int delimiter=parts[pos];
+            parts[pos]=add({slot_delimiter,pos,pos+1,size,template_width(size)+boxes[delimiter].w,
+                            size/2,size/2,{delimiter}});
+            if (pos>0 && s[pos-1]=='(' && s[pos]==')') {
+                parts[pos]=join(pos-1,pos+1,size,{parts[pos-1],parts[pos]});
+                parts[pos-1]=-1;
+            }
+        }
+    }
+
     // Collapse each hidden prefix and closing delimiter. Attach them to the
     // first and last visible glyph so a break cannot strand an empty hook.
     // Children precede their parents in boxes, including nested radicals.
@@ -315,6 +338,7 @@ struct Typesetter {
                     paren.w*=2;
                 }
             }
+            if (editing) wrap_slots(parts,size,parsed);
             wrap_roots(parts,size,parsed);
         }
         view.width=width;
@@ -381,6 +405,9 @@ struct Typesetter {
         stroke(x+8,y+down-1,6,-down-up+2,source);
         view.marks.back().hook_left=8;
     }
+    void slot(int x,int y,int size,int source) {
+        view.marks.push_back({Mark::slot,x+2,y-size/2+3,template_width(size)-4,size-6,0,0,source});
+    }
     void place(int id,int x,int y) {
         const auto& v=boxes[id];
         if (v.kind==root_open || v.kind==root_name) {
@@ -395,6 +422,12 @@ struct Typesetter {
         } else if (v.kind==root_close) {
             bands[v.children.front()].x1=x+v.w;
             stop(v.b,x+v.w,y,v.scale);
+        } else if (v.kind==slot_delimiter) {
+            slot(x,y,v.scale,v.a);
+            // The slot and its trailing delimiter share one insertion point.
+            const auto first=view.stops.size();
+            place(v.children.front(),x+template_width(v.scale),y);
+            view.stops[first].x=x;
         } else if (v.kind==paired_paren) {
             // The two glyphs share a source offset and a single caret step.
             stop(v.a,x,y,v.scale);
@@ -402,7 +435,7 @@ struct Typesetter {
                 view.marks.push_back({Mark::letter,x+dx,y-v.up,v.w/2,v.scale,v.scale,s[v.a],v.a});
             stop(v.b,x+v.w,y,v.scale);
         } else if (v.kind==glyphs) {
-            if (v.a==v.b) view.marks.push_back({Mark::slot,x+2,y-v.up+3,v.w-4,v.scale-6,0,0,v.a});
+            if (v.a==v.b) slot(x,y,v.scale,v.a);
             for (int i=v.a; i<v.b; ++i) {
                 stop(i,x,y,v.scale);
                 const int width=math_advance(s[i],v.scale);
