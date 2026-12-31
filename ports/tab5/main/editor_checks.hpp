@@ -712,6 +712,21 @@ inline const char* check_expand_recall(int width,int height) {
 }
 
 inline const char* check_worksheet_targets(int width,int height) {
+    // Target the side nearest the adjacent field, away from the centre line.
+    for (bool fraction:{true,false}) {
+        ui::Editor draft;
+        draft.press(fraction ? "Frac" : "logBase");
+        draft.press(fraction ? "9" : "2"); draft.press("Next");
+        draft.press(fraction ? "5" : "8");
+        const auto math=draft.draft_layout(width-2*ui::Worksheet::margin);
+        const auto digit=std::find_if(math.marks.begin(),math.marks.end(),[&](const auto& m) {
+            return m.kind==ui::Mark::letter && m.character==(fraction ? '9' : '2');
+        });
+        if (digit==math.marks.end()) return "missing template digit";
+        draft.cursor=math.hit(digit->x+3*digit->w/4,digit->y+(fraction ? 7*digit->h/8 : digit->h/8));
+        draft.press("Del"); draft.press(fraction ? "6" : "8");
+        if (draft.input!=(fraction ? "(6)/(5)" : "log(8,8)")) return "wrong template field";
+    }
     // A short answer shares the axis of a much taller fraction.
     ui::Editor editor;
     std::string source="1";

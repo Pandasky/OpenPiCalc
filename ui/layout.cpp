@@ -6,7 +6,8 @@
 
 namespace openpicalc::ui {
 namespace {
-enum Kind { glyphs, paired_paren, slot_delimiter, sequence, fraction, power, radical, group, call, logarithm, root_open, root_close, root_name };
+enum Kind { glyphs, paired_paren, slot_delimiter, sequence, empty_pair, fraction, power,
+            radical, group, call, logarithm, root_open, root_close, root_name };
 int template_width(int height) { return (6*height+4)/8; }
 struct Box {
     Kind kind;
@@ -188,6 +189,10 @@ struct Typesetter {
                         parts.push_back(add({radical,i,end+1,z,v.w+18,v.up+5,v.down,{child}}));
                     } else if (!function_before(s,open).empty()) {
                         parts.push_back(make_call(open,end,z));
+                    } else if (end==open+1) {
+                        // Wrap empty parentheses and their placeholder as one unit.
+                        parts.push_back(join(open,end+1,z,{literal(open,end,z),literal(end,end,z),
+                                                         literal(end,end+1,z)},empty_pair));
                     } else {
                         parts.push_back(literal(i,i+1,z));
                         parts.push_back(parse(open+1,end,z));
@@ -251,7 +256,8 @@ struct Typesetter {
                 parts[pos-1]=join(pos-1,pos,size,{parts[pos-1],slot});
                 continue;
             }
-            if (pos>=int(s.size()) || (s[pos]!=')' && s[pos]!=',')) continue;
+            // Power can also start with an empty base, just before '^'.
+            if (pos>=int(s.size()) || (s[pos]!=')' && s[pos]!=',' && s[pos]!='^')) continue;
             const int delimiter=parts[pos];
             parts[pos]=add({slot_delimiter,pos,pos+1,size,template_width(size)+boxes[delimiter].w,
                             size/2,size/2,{delimiter}});
@@ -393,7 +399,15 @@ struct Typesetter {
     void stroke(int x,int y,int dx,int dy,int source) {
         view.marks.push_back({Mark::line,x,y,dx,dy,0,0,source});
     }
-    void stop(int offset,int x,int y,int z,bool tappable=true) { view.stops.push_back({offset,x,y,z,tappable}); }
+    void stop(int offset,int x,int y,int z,bool tappable=true) {
+        // An empty field and the delimiter following it share a source offset.
+        // Keep the caret on the leading edge in both math and wrapped layouts.
+        if (!view.marks.empty()) {
+            const auto& prev=view.marks.back();
+            if (prev.kind==Mark::slot && prev.source==offset) x=prev.x-2;
+        }
+        view.stops.push_back({offset,x,y,z,tappable});
+    }
     void field(const Box& box,int before,int after,int next,int x,int axis,const char* missing) {
         if (output) return;
         const Box& content=box.kind==group ? boxes[box.children.front()] : box;
@@ -424,10 +438,7 @@ struct Typesetter {
             stop(v.b,x+v.w,y,v.scale);
         } else if (v.kind==slot_delimiter) {
             slot(x,y,v.scale,v.a);
-            // The slot and its trailing delimiter share one insertion point.
-            const auto first=view.stops.size();
             place(v.children.front(),x+template_width(v.scale),y);
-            view.stops[first].x=x;
         } else if (v.kind==paired_paren) {
             // The two glyphs share a source offset and a single caret step.
             stop(v.a,x,y,v.scale);
@@ -444,7 +455,7 @@ struct Typesetter {
                 x+=width;
             }
             stop(v.b,x,y,v.scale);
-        } else if (v.kind==sequence) {
+        } else if (v.kind==sequence || v.kind==empty_pair) {
             for (int child : v.children) { place(child,x,y); x+=boxes[child].w; }
         } else if (v.kind==logarithm) {
             const auto& base=boxes[v.children[0]];
@@ -697,10 +708,14 @@ const MathRow* Layout::row_at(int y) const {
     return &rows.back();
 }
 int Layout::hit(int x,int y) const {
-    // An empty field has one caret at its left edge. Its right half can
-    // be nearer to the next field, or even to a stop outside the template.
-    for (const auto& mark:marks)
-        if (mark.kind==Mark::slot && mark.highlight_bounds().contains(x,y)) return mark.source;
+    // A nearby baseline can be closer than either edge of the character
+    // under the finger. Editable runs exclude structural delimiters.
+    for (const auto& mark:marks) {
+        if (!mark.run && mark.kind!=Mark::slot) continue;
+        if (!mark.highlight_bounds().contains(x,y)) continue;
+        if (mark.kind==Mark::slot) return mark.source;
+        return mark.source+(2*(x-mark.x)>mark.w);
+    }
     const auto* row=row_at(y);
     int best=std::numeric_limits<int>::max(), offset=0;
     for (const auto& stop:stops) {

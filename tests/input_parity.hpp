@@ -649,9 +649,59 @@ bool shows_radical(const Layout& math) {
            });
 }
 
+void filled_field_checks() {
+    // A touch inside a digit can be closer to the axis of a neighbouring
+    // field. Check both sides of every cell, including the pixels near a bar.
+    for (auto view:{tall,wide}) {
+        for (auto key:{"Frac","logBase","Power"}) {
+            Calculator c;
+            auto& ed=c.ed;
+            const bool fraction=std::string_view(key)=="Frac", log=std::string_view(key)=="logBase";
+            if (!fraction && !log) ed.press("2");
+            ed.press(key);
+            if (fraction || log) { ed.press(fraction ? "9" : "2"); ed.press("Next"); }
+            ed.press(fraction ? "5" : log ? "8" : "3");
+            const auto sheet=compose(ed,view.width,view.paper_height());
+            const auto& line=row(sheet,RowKind::draft);
+            int digits=0;
+            bool aligned=true;
+            for (const auto& m:line.math.marks) {
+                if (m.character<'0' || m.character>'9') continue;
+                ++digits;
+                for (int y=0;y<m.h;++y) for (int x=0;x<m.w;++x)
+                    aligned &= line.math.hit(m.x+x,m.y+y)==m.source+(2*x>m.w);
+            }
+            check(digits==2 && aligned,"tap inside a digit stays on the nearer edge of that digit");
+
+            // Touch in either orientation, then change the number using the other keyboard.
+            const char target=fraction ? '9' : '2';
+            const auto& marks=line.math.marks;
+            const auto it=std::find_if(marks.begin(),marks.end(),[&](const Mark& m){return m.character==target;});
+            check(it!=marks.end(),"locate the numerator, log base or power base");
+            c.route.tap(sheet,line.x+it->x+3*it->w/4,line.axis+it->y+(fraction ? 7*it->h/8 : 2));
+            const auto& rotated=view.physical ? tall : wide;
+            const auto next=compose(ed,rotated.width,rotated.paper_height());
+            const auto caret=row(next,RowKind::draft).math.caret(ed.cursor);
+            check(ed.cursor==it->source+1 && caret.tappable && caret.offset==ed.cursor,
+                  "rotation keeps the insertion point in the tapped field");
+            if (view.physical) {
+                c.tap(tall.key(2,4,c.keys.columns())); // Del
+                c.tap(tall.key(fraction ? 3 : 2,fraction ? 2 : 1,c.keys.columns())); // 6 or 8
+            } else {
+                c.press(0x8d); c.press(fraction ? 0x86 : 0x88);
+            }
+            check(ed.input==(fraction ? "(6)/(5)" : log ? "log(8,8)" : "8^(3)"),
+                  "replace only the digit touched before switching keyboards");
+            c.enter(!view.physical);
+            check(!ed.error && ed.result==(fraction ? "6/5" : log ? "1" : "512") && ed.history.size()==1,
+                  "corrected nested input evaluates once");
+        }
+    }
+}
+
 void slot_hit_checks() {
     for (auto view:{tall,wide}) {
-        for (auto action:{"sqrt","Frac","logBase","Power","sin"}) {
+        for (auto action:{"sqrt","Frac","logBase","Power","sin","diff","factor","("}) {
             Editor ed;
             if (std::string_view(action)=="Power") ed.press("2");
             ed.press(action);
@@ -660,11 +710,15 @@ void slot_hit_checks() {
             bool inside=true;
             for (const auto& slot:math.marks) if (slot.kind==Mark::slot) {
                 ++count;
+                const auto caret=math.caret(slot.source);
+                inside &= caret.offset==slot.source && caret.tappable &&
+                          caret.x==slot.x-2 && caret.y==slot.y+slot.h/2;
                 for (int y=slot.y;y<slot.y+slot.h;++y)
                     for (int x=slot.x;x<slot.x+slot.w;++x)
                         inside &= math.hit(x,y)==slot.source;
             }
-            const bool pair=std::string_view(action)=="Frac" || std::string_view(action)=="logBase";
+            const bool pair=std::string_view(action)=="Frac" || std::string_view(action)=="logBase" ||
+                            std::string_view(action)=="diff";
             check(count==(pair ? 2 : 1) && inside,"every pixel inside a placeholder targets its own field");
         }
 
@@ -725,6 +779,31 @@ void wrapped_slot_checks() {
         c.press(0xa0); c.enter(true);
         check(!ed.error && ed.result=="1" && ed.history.size()==1,
               "complete the fraction using the physical keyboard after a touch correction");
+    }
+
+    // An empty pair straddles the portrait margin if the delimiters wrap independently.
+    Editor pair;
+    for (auto k:{"1","0","Power","2","3","Enter","Up","Enter",".","("}) pair.press(k);
+    const auto parens=pair.draft_layout(tall.width-2*Worksheet::margin);
+    const auto& marks=parens.marks;
+    check(marks.size()>=3 && parens.rows.size()==2 && marks[marks.size()-2].kind==Mark::slot &&
+          marks[marks.size()-3].y==marks.back().y &&
+          parens.caret(pair.cursor).y==marks.back().y+marks.back().h/2,
+          "empty parentheses, placeholder and caret move to the next line together");
+
+    // Starting with Power leaves a base before the exponent. It has no
+    // source character of its own, including when nested under a radical.
+    for (bool root:{false,true}) {
+        Editor power;
+        if (root) power.press("sqrt");
+        power.press("Power"); power.press(std::string(37,'0')+"2");
+        const auto narrow=power.draft_layout(tall.width-2*Worksheet::margin);
+        auto slot=std::find_if(narrow.marks.begin(),narrow.marks.end(),[](const Mark& m){return m.kind==Mark::slot;});
+        check(narrow.literal && slot!=narrow.marks.end() && slot->source==(root ? 5 : 0),
+              "a long exponent keeps its empty base on the wrapped draft");
+        power.cursor=narrow.hit(slot->x+slot->w-1,slot->y+slot->h/2);
+        power.press("3"); power.press("Enter");
+        check(!power.error && power.result==(root ? "3" : "9"),"fill a wrapped base without changing its exponent");
     }
 
     // Compare by source position. A wrapped log lists its value before its base.
@@ -908,6 +987,7 @@ void wrapped_fraction_checks() {
 }
 
 void checks() {
+    filled_field_checks();
     slot_hit_checks();
     wrapped_slot_checks();
     wrapped_caret_checks();
