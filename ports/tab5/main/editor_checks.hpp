@@ -711,7 +711,44 @@ inline const char* check_expand_recall(int width,int height) {
     return nullptr;
 }
 
+inline const char* check_worksheet_targets(int width,int height) {
+    // A short answer shares the axis of a much taller fraction.
+    ui::Editor editor;
+    std::string source="1";
+    for (int i=1;i<15;++i) source+="/1";
+    editor.press(source); editor.press("Enter");
+    if (editor.error || editor.result!="1") return "chained quotient";
+    editor.press("Up");
+    const auto page=ui::vertical_sheet(editor,width,height);
+    const auto answer=std::find_if(page.lines.begin(),page.lines.end(),[&](const auto& line) {
+        return line.kind==ui::RowKind::answer && line.selected(editor);
+    });
+    if (answer==page.lines.end() || answer->bottom-answer->top<=height)
+        return "short answer in tall row";
+    for (int previous:{0,page.scroll_limit}) {
+        const int shift=page.reveal_selection(editor,height,previous);
+        if (answer->axis-answer->math.above+shift<0 || answer->axis+answer->math.below+shift>height)
+            return "hidden answer selection";
+    }
+    const int x=answer->x+answer->math.width/2;
+    if (page.tap(editor,x,answer->top+20) || !answer->selected(editor) || !editor.input.empty())
+        return "blank area above answer";
+    if (!page.tap(editor,x,answer->axis) || editor.input!="1" || editor.history.size()!=1)
+        return "short answer recall";
+
+    ui::Editor root;
+    root.press("sqrt"); root.press("Next");
+    const auto math=root.draft_layout(width-2*ui::Worksheet::margin);
+    for (const auto& m:math.marks) if (m.kind==ui::Mark::slot) {
+        root.cursor=math.hit(m.x+m.w-1,m.y+m.h/2);
+        root.press("9");
+        return root.input=="sqrt(9)" ? nullptr : "digit outside radical";
+    }
+    return "missing radical placeholder";
+}
+
 inline const char* check_long_draft(int width,int height) {
+    if (auto issue=check_worksheet_targets(width,height)) return issue;
     // The source still fits even though 17 editable fractions would need
     // 135 characters. Recalling it must not submit or truncate any term.
     {

@@ -34,6 +34,13 @@ Layout plain(std::string_view text,int size,int width,RowKind kind) {
     }
     return result;
 }
+
+// An expression and its answer can share an axis but have very different
+// heights. Keep each target near its own ink and inside the shared row.
+std::pair<int,int> history_band(const SheetLine& line,int padding) {
+    return {std::max(line.top,line.axis-line.math.above-padding),
+            std::min(line.bottom,line.axis+line.math.below+padding)};
+}
 }
 static Worksheet compose_rows(const Editor& editor,int width,int height,int scroll,bool retain) {
     Worksheet sheet;
@@ -140,8 +147,14 @@ int Worksheet::reveal_selection(Editor& editor,int height,int previous_scroll) c
             offset+=history_focus_delta(editor,height,offset);
             break;
         }
-        if (line.bottom+offset>height) offset=height-line.bottom;
-        if (line.top+offset<0) offset=-line.top;
+        // Keep the pair together when it fits. If only the selected item
+        // fits, its taller neighbour must not push it outside the viewport.
+        const int spare=height-line.math.above-line.math.below;
+        const auto [top,bottom]=line.bottom-line.top>height && spare>=0
+            ? history_band(line,std::min(SheetLine::padding,spare/2))
+            : std::pair{line.top,line.bottom};
+        if (bottom+offset>height) offset=height-bottom;
+        if (top+offset<0) offset=-top;
         break;
     }
     return std::clamp(offset,0,scroll_limit);
@@ -196,6 +209,10 @@ bool SheetLine::selected(const Editor& editor) const {
 bool SheetLine::contains(int px,int py) const {
     if (py<top || py>=bottom) return false;
     if (kind==RowKind::draft) return true;
+    if (kind==RowKind::expression || kind==RowKind::answer) {
+        const auto [first,last]=history_band(*this,padding);
+        if (py<first || py>=last) return false;
+    }
     const auto* row=math.row_at(py-axis);
     int left=x+(row ? row->x : 0);
     int width=row ? row->width : math.width;
@@ -219,13 +236,15 @@ bool SheetLine::select_range(Editor& editor,int x1,int y1,int x2,int y2) const {
         for (const auto& mark:math.marks) {
             if (row && (mark.y<row->top || mark.y>=row->bottom)) continue;
             // The long radical bar must not compete with the digits or fractions below.
-            if (!draft && mark.hook_left) {
+            // A drag starting on the hook selects the radical in history.
+            // In the draft it cannot start a text range in the next digit.
+            if (mark.hook_left && (!draft || start)) {
                 const auto hook=mark.hook_bounds();
                 // The left padding of a leading radical belongs to that symbol.
                 // Keep the exact right edge so a digit can still be selected alone.
                 int local_x=px-x;
                 if (hook.x==0 && local_x>=-padding && local_x<0) local_x=0;
-                if (hook.contains(local_x,py-axis)) return mark.source;
+                if (hook.contains(local_x,py-axis)) return draft ? -1 : mark.source;
             }
             if (mark.kind!=Mark::letter && mark.kind!=Mark::dot && mark.kind!=Mark::times) continue;
             if (visible && !(*visible)[mark.source]) continue;

@@ -664,6 +664,10 @@ const MathRow* Layout::row_at(int y) const {
     return &rows.back();
 }
 int Layout::hit(int x,int y) const {
+    // An empty field has one caret at its left edge. Its right half can
+    // be nearer to the next field, or even to a stop outside the template.
+    for (const auto& mark:marks)
+        if (mark.kind==Mark::slot && mark.highlight_bounds().contains(x,y)) return mark.source;
     const auto* row=row_at(y);
     int best=std::numeric_limits<int>::max(), offset=0;
     for (const auto& stop:stops) {

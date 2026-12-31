@@ -649,6 +649,53 @@ bool shows_radical(const Layout& math) {
            });
 }
 
+void slot_hit_checks() {
+    for (auto view:{tall,wide}) {
+        for (auto action:{"sqrt","Frac","logBase","Power","sin"}) {
+            Editor ed;
+            if (std::string_view(action)=="Power") ed.press("2");
+            ed.press(action);
+            const auto math=ed.draft_layout(view.width-2*Worksheet::margin);
+            int count=0;
+            bool inside=true;
+            for (const auto& slot:math.marks) if (slot.kind==Mark::slot) {
+                ++count;
+                for (int y=slot.y;y<slot.y+slot.h;++y)
+                    for (int x=slot.x;x<slot.x+slot.w;++x)
+                        inside &= math.hit(x,y)==slot.source;
+            }
+            const bool pair=std::string_view(action)=="Frac" || std::string_view(action)=="logBase";
+            check(count==(pair ? 2 : 1) && inside,"every pixel inside a placeholder targets its own field");
+        }
+
+        // The second radical wraps in both orientations. Tap its right edge,
+        // fill it in the other input mode, and leave just the inner field.
+        Calculator c;
+        auto& ed=c.ed;
+        ed.press("sqrt"); ed.press(std::string(60,'1')); ed.press("+"); ed.press("sqrt");
+        ed.press("Next");
+        const auto sheet=compose(ed,view.width,view.paper_height());
+        const auto& line=row(sheet,RowKind::draft);
+        const auto& marks=line.math.marks;
+        const auto slot=std::find_if(marks.begin(),marks.end(),[](const Mark& m){ return m.kind==Mark::slot; });
+        check(slot!=marks.end() && slot->y>0 && ed.cursor==int(ed.input.size())-1,
+              "start outside the empty inner radical on a continuation row");
+        c.route.tap(sheet,line.x+slot->x+slot->w-1,line.axis+slot->y+slot->h/2);
+        const auto& rotated=view.physical ? tall : wide;
+        const auto next=compose(ed,rotated.width,rotated.paper_height());
+        const auto caret=row(next,RowKind::draft).math.caret(ed.cursor);
+        check(ed.cursor==slot->source && caret.tappable && caret.offset==slot->source,
+              "the right border of a wrapped placeholder enters the same field after rotation");
+        if (view.physical) {
+            c.tap(tall.key(2,2,c.keys.columns())); c.tap(tall.key(0,4,c.keys.columns()));
+        } else {
+            c.press(0x89); c.press(0xa0); // 9, Tab
+        }
+        check(ed.input=="sqrt("+std::string(60,'1')+"+sqrt(9))" && ed.cursor==int(ed.input.size())-1,
+              "after rotation the digit fills the inner radical and Next exits only that field");
+    }
+}
+
 void wrapped_caret_checks() {
     const std::string digits=std::string(36,'0')+"54";
     auto tap_offset=[](Calculator& c,int offset) {
@@ -792,6 +839,7 @@ void wrapped_fraction_checks() {
 }
 
 void checks() {
+    slot_hit_checks();
     wrapped_caret_checks();
     wrapped_fraction_checks();
     draft_checks();

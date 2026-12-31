@@ -59,6 +59,20 @@ void selection_scroll_checks() {
               "long mixed-width answers keep hit ranges, highlights and right alignment in sync");
     }
 
+    // Keep the short answer's touch padding but reject distant whitespace.
+    for (auto view:{portrait,wide}) {
+        Editor e;
+        e.press("1/1/1/1"); e.press("Enter");
+        const auto page=compose(e,view.width,view.paper_height());
+        const auto& answer=row(page,RowKind::answer);
+        const int x=answer.x+answer.math.width/2;
+        const int top=answer.axis-answer.math.above;
+        check(answer.axis==row(page,RowKind::expression).axis &&
+              !page.tap(e,x,answer.top+20) && !e.selection &&
+              page.tap(e,x,top-SheetLine::padding) && answer.selected(e),
+              "only taps near a short answer select it beside a tall expression");
+    }
+
     // A 603-digit answer fills several rows. Its start lies above the visible sheet.
     for (auto key:{"2","Power","2","0","0","0","Enter"}) ed.press(key);
     check(!ed.error && ed.result.size()==603,"compute a long integer on the local session");
